@@ -315,9 +315,9 @@ class OrderService
 
     /**
      * Restore a previously expired online order only after an operator has
-     * verified the gateway session. Re-reserves released stock atomically.
+     * verified the gateway session or payment. Re-reserves released stock atomically.
      *
-     * @param  array<string, mixed>  $gatewayPayload  Verified Xendit session
+     * @param  array<string, mixed>  $gatewayPayload  Verified Xendit session or payment
      */
     public function recoverExpiredPaid(Order $order, Payment $payment, array $gatewayPayload): string
     {
@@ -348,22 +348,35 @@ class OrderService
 
             $sessionId = (string) $lockedPayment->provider_reference;
             $verifiedSessionId = (string) data_get($gatewayPayload, 'session_id', '');
-            $session = (array) data_get($gatewayPayload, 'data', []);
-            $status = strtoupper((string) data_get($session, 'status'));
-            $reference = (string) data_get($session, 'reference_id', '');
-            $amount = data_get($session, 'amount');
-            $currency = strtoupper((string) data_get($session, 'currency', ''));
+            $gatewayData = (array) data_get($gatewayPayload, 'data', []);
+            $verificationType = (string) data_get($gatewayPayload, 'verification_type', 'session');
+            $status = strtoupper((string) data_get($gatewayData, 'status'));
+            $reference = (string) data_get($gatewayData, 'reference_id', '');
+            $amount = data_get($gatewayData, $verificationType === 'payment' ? 'request_amount' : 'amount');
+            $currency = strtoupper((string) data_get($gatewayData, 'currency', ''));
             $expectedAmount = (int) round((float) $lockedOrder->total_harga);
 
+            $validGatewayPayment = $verificationType === 'payment'
+                ? (string) data_get($gatewayPayload, 'payment_id', '') !== ''
+                    && (string) data_get($gatewayData, 'payment_id', '') === (string) data_get($gatewayPayload, 'payment_id')
+                    && $status === 'SUCCEEDED'
+                    && is_array(data_get($gatewayData, 'captures'))
+                    && (int) round(array_sum(array_map(
+                        fn ($capture) => (float) data_get($capture, 'capture_amount', 0),
+                        data_get($gatewayData, 'captures'),
+                    ))) === $expectedAmount
+                : $verificationType === 'session'
+                    && in_array($status, ['COMPLETED', 'PAID', 'SETTLED'], true)
+                    && (bool) data_get($gatewayData, 'payment_id');
+
             if ($verifiedSessionId !== $sessionId
-                || ! in_array($status, ['COMPLETED', 'PAID', 'SETTLED'], true)
-                || ! data_get($session, 'payment_id')
+                || ! $validGatewayPayment
                 || $reference !== $lockedOrder->kode_order
                 || ! is_numeric($amount)
                 || (int) round((float) $amount) !== $expectedAmount
                 || (int) round((float) $lockedPayment->jumlah) !== $expectedAmount
                 || $currency !== 'IDR') {
-                throw new \RuntimeException('Data sesi gateway tidak lolos verifikasi ulang; tidak ada perubahan dilakukan.');
+                throw new \RuntimeException('Data Xendit tidak lolos verifikasi ulang; tidak ada perubahan dilakukan.');
             }
 
             $items = $lockedOrder->items()->orderBy('ticket_type_id')->get();
@@ -403,7 +416,7 @@ class OrderService
                 'payload' => array_merge($lockedPayment->payload ?? [], [
                     'recovery' => [
                         'source' => 'nontix:recover-xendit-order',
-                        'payment_id' => data_get($session, 'payment_id'),
+                        'payment_id' => data_get($gatewayData, 'payment_id'),
                         'verified_reference_id' => $reference,
                         'verified_amount' => $expectedAmount,
                         'verified_currency' => $currency,

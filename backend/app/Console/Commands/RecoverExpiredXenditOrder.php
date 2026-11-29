@@ -11,7 +11,7 @@ use RuntimeException;
 
 class RecoverExpiredXenditOrder extends Command
 {
-    protected $signature = 'nontix:recover-xendit-order {kode_order} {--apply : Apply recovery after server-side Xendit verification}';
+    protected $signature = 'nontix:recover-xendit-order {kode_order} {--payment-id= : Verify a specific Xendit payment ID instead of the checkout session} {--apply : Apply recovery after server-side Xendit verification}';
 
     protected $description = 'Verify Xendit and safely recover one expired paid order (dry-run by default)';
 
@@ -45,15 +45,20 @@ class RecoverExpiredXenditOrder extends Command
             return self::FAILURE;
         }
 
-        $session = $xendit->verifiedPaidSession($order);
-        if (! $session) {
-            $this->error('Verifikasi Xendit gagal (status/reference/nominal/mata uang/session). Tidak ada perubahan dilakukan.');
+        $paymentId = trim((string) $this->option('payment-id'));
+        $verification = $paymentId !== ''
+            ? $xendit->verifiedPaidPayment($order, $paymentId)
+            : $xendit->verifiedPaidSession($order);
+        if (! $verification) {
+            $this->error('Verifikasi Xendit gagal (status, ID, reference, nominal, mata uang, atau capture). Tidak ada perubahan dilakukan.');
 
             return self::FAILURE;
         }
 
         $this->line("Order: {$kode}");
-        $this->line('Verifikasi Xendit: sukses; reference, nominal, dan IDR cocok.');
+        $this->line($paymentId !== ''
+            ? 'Verifikasi Xendit Payment: sukses; status, reference, nominal, capture, dan IDR cocok.'
+            : 'Verifikasi Xendit Session: sukses; reference, nominal, dan IDR cocok.');
 
         if (! $this->option('apply')) {
             $this->warn('Dry-run valid; database, kuota, tiket, dan email belum diubah. Ulangi dengan --apply untuk meneruskan.');
@@ -62,7 +67,7 @@ class RecoverExpiredXenditOrder extends Command
         }
 
         try {
-            $result = $orders->recoverExpiredPaid($order, $payment, $session);
+            $result = $orders->recoverExpiredPaid($order, $payment, $verification);
         } catch (RuntimeException $exception) {
             $this->error($exception->getMessage());
 

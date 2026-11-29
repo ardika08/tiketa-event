@@ -38,6 +38,84 @@ class RecoverExpiredXenditOrderTest extends TestCase
         $this->assertDatabaseCount('tickets', 0);
     }
 
+    public function test_dry_run_verifies_an_explicit_succeeded_payment_id_when_session_is_expired(): void
+    {
+        [$order, $ticketType] = $this->expiredOrder();
+        $paymentId = 'py-00000000-0000-0000-0000-000000000001';
+        $this->fakeSucceededPayment($order, $paymentId);
+
+        $this->artisan('nontix:recover-xendit-order', [
+            'kode_order' => $order->kode_order,
+            '--payment-id' => $paymentId,
+        ])->expectsOutputToContain('Dry-run valid');
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/v3/payments/'.$paymentId)
+            && $request->hasHeader('api-version', '2024-11-11'));
+        $this->assertSame(OrderStatus::EXPIRED, $order->fresh()->status);
+        $this->assertSame(10, $ticketType->fresh()->sisa_kuota);
+        $this->assertSame(PaymentStatus::PENDING, $order->payments()->first()->fresh()->status);
+        $this->assertDatabaseCount('tickets', 0);
+    }
+
+    public function test_apply_recovers_order_from_a_verified_explicit_payment_id(): void
+    {
+        Queue::fake();
+        [$order, $ticketType] = $this->expiredOrder();
+        $paymentId = 'py-00000000-0000-0000-0000-000000000001';
+        $this->fakeSucceededPayment($order, $paymentId);
+
+        $this->artisan('nontix:recover-xendit-order', [
+            'kode_order' => $order->kode_order,
+            '--payment-id' => $paymentId,
+            '--apply' => true,
+        ])->expectsOutputToContain('Pemulihan selesai');
+
+        $this->assertSame(OrderStatus::PAID, $order->fresh()->status);
+        $this->assertSame(PaymentStatus::SUCCESS, $order->payments()->first()->fresh()->status);
+        $this->assertSame(9, $ticketType->fresh()->sisa_kuota);
+        $this->assertDatabaseCount('tickets', 1);
+        $this->assertSame($paymentId, data_get($order->payments()->first()->fresh()->payload, 'recovery.payment_id'));
+        Queue::assertPushed(SendOrderPaidEmail::class, 1);
+    }
+
+    public function test_explicit_payment_id_requires_a_full_succeeded_capture(): void
+    {
+        [$order, $ticketType] = $this->expiredOrder();
+        $paymentId = 'py-00000000-0000-0000-0000-000000000001';
+        $this->fakeSucceededPayment($order, $paymentId, [
+            'captures' => [['capture_amount' => 99999]],
+        ]);
+
+        $this->artisan('nontix:recover-xendit-order', [
+            'kode_order' => $order->kode_order,
+            '--payment-id' => $paymentId,
+            '--apply' => true,
+        ])->expectsOutputToContain('Verifikasi Xendit gagal');
+
+        $this->assertSame(OrderStatus::EXPIRED, $order->fresh()->status);
+        $this->assertSame(10, $ticketType->fresh()->sisa_kuota);
+        $this->assertSame(PaymentStatus::PENDING, $order->payments()->first()->fresh()->status);
+        $this->assertDatabaseCount('tickets', 0);
+    }
+
+    public function test_explicit_payment_id_mismatch_aborts_recovery_without_side_effects(): void
+    {
+        [$order, $ticketType] = $this->expiredOrder();
+        $paymentId = 'py-00000000-0000-0000-0000-000000000001';
+        $this->fakeSucceededPayment($order, $paymentId, ['reference_id' => 'NTX-OTHER']);
+
+        $this->artisan('nontix:recover-xendit-order', [
+            'kode_order' => $order->kode_order,
+            '--payment-id' => $paymentId,
+            '--apply' => true,
+        ])->expectsOutputToContain('Verifikasi Xendit gagal');
+
+        $this->assertSame(OrderStatus::EXPIRED, $order->fresh()->status);
+        $this->assertSame(10, $ticketType->fresh()->sisa_kuota);
+        $this->assertSame(PaymentStatus::PENDING, $order->payments()->first()->fresh()->status);
+        $this->assertDatabaseCount('tickets', 0);
+    }
+
     public function test_apply_recovers_verified_expired_order_once_and_queues_ticket_email(): void
     {
         Queue::fake();
@@ -148,6 +226,20 @@ class RecoverExpiredXenditOrderTest extends TestCase
                 'amount' => 100000,
                 'currency' => 'IDR',
             ]),
+        ]);
+    }
+
+    private function fakeSucceededPayment(Order $order, string $paymentId, array $overrides = []): void
+    {
+        Http::fake([
+            'api.xendit.co/v3/payments/'.$paymentId => Http::response(array_merge([
+                'payment_id' => $paymentId,
+                'status' => 'SUCCEEDED',
+                'reference_id' => $order->kode_order,
+                'request_amount' => 100000,
+                'currency' => 'IDR',
+                'captures' => [['capture_amount' => 100000]],
+            ], $overrides)),
         ]);
     }
 }

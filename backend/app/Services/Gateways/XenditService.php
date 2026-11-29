@@ -243,7 +243,80 @@ class XenditService implements PaymentGateway
             return null;
         }
 
-        return ['session_id' => (string) $sessionId, 'data' => $data];
+        return ['verification_type' => 'session', 'session_id' => (string) $sessionId, 'data' => $data];
+    }
+
+    /**
+     * Verify a specific Xendit Payment v3 object for manual recovery when its
+     * checkout session is expired or does not expose the resulting payment ID.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function verifiedPaidPayment(Order $order, string $paymentId): ?array
+    {
+        if (! $this->isEnabled()
+            || ! preg_match('/^py-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i', $paymentId)) {
+            return null;
+        }
+
+        $payment = $order->payments()->where('provider', $this->name())->latest()->first();
+        $sessionId = $payment?->provider_reference;
+        if (! $payment || ! $sessionId || str_starts_with((string) $sessionId, 'FAKE-')) {
+            return null;
+        }
+
+        $response = Http::withBasicAuth((string) config('nontix.xendit.secret_key'), '')
+            ->acceptJson()
+            ->withHeaders(['api-version' => '2024-11-11'])
+            ->get($this->baseUrl().'/v3/payments/'.rawurlencode($paymentId));
+
+        if ($response->failed()) {
+            Log::warning('[Xendit] recovery get payment gagal', [
+                'order' => $order->kode_order,
+                'status' => $response->status(),
+            ]);
+
+            return null;
+        }
+
+        $data = $response->json() ?? [];
+        $status = strtoupper((string) data_get($data, 'status'));
+        $reference = (string) data_get($data, 'reference_id', '');
+        $amount = data_get($data, 'request_amount');
+        $currency = strtoupper((string) data_get($data, 'currency', ''));
+        $captures = data_get($data, 'captures');
+        $capturedAmount = is_array($captures)
+            ? array_sum(array_map(fn ($capture) => (float) data_get($capture, 'capture_amount', 0), $captures))
+            : null;
+        $expectedAmount = (int) round((float) $order->total_harga);
+
+        if ((string) data_get($data, 'payment_id', '') !== $paymentId
+            || $status !== 'SUCCEEDED'
+            || $reference !== $order->kode_order
+            || ! is_numeric($amount)
+            || (int) round((float) $amount) !== $expectedAmount
+            || (int) round((float) $payment->jumlah) !== $expectedAmount
+            || $currency !== 'IDR'
+            || $capturedAmount === null
+            || (int) round($capturedAmount) !== $expectedAmount) {
+            Log::warning('[Xendit] recovery payment verification mismatch', [
+                'order' => $order->kode_order,
+                'status' => $status,
+                'reference_match' => $reference === $order->kode_order,
+                'request_amount_match' => is_numeric($amount) && (int) round((float) $amount) === $expectedAmount,
+                'captured_amount_match' => $capturedAmount !== null && (int) round($capturedAmount) === $expectedAmount,
+                'currency' => $currency,
+            ]);
+
+            return null;
+        }
+
+        return [
+            'verification_type' => 'payment',
+            'session_id' => (string) $sessionId,
+            'payment_id' => $paymentId,
+            'data' => $data,
+        ];
     }
 
     public function voidPayment(Order $order): bool
