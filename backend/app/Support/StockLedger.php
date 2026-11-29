@@ -41,6 +41,9 @@ class StockLedger
     /** Koreksi oleh nontix:reconcile-stock. */
     public const RECONCILE = 'rekonsiliasi';
 
+    /** Kuota dipesan kembali saat memulihkan order kadaluarsa yang sudah dibayar. */
+    public const RECOVERY = 'pemulihan_pembayaran';
+
     /**
      * @param  int  $delta  Perubahan kuota tersisa (negatif = berkurang).
      * @param  string  $reason  Salah satu konstanta di kelas ini.

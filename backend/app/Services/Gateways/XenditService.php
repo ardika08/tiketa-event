@@ -187,6 +187,65 @@ class XenditService implements PaymentGateway
             && data_get($data, 'payment_id') !== null;
     }
 
+    /**
+     * Fetch and strictly verify the server-side Xendit session before a manual
+     * recovery. Unlike confirmPaid(), this requires matching order reference,
+     * amount and currency so an operator cannot recover the wrong order.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function verifiedPaidSession(Order $order): ?array
+    {
+        if (! $this->isEnabled()) {
+            return null;
+        }
+
+        $payment = $order->payments()->where('provider', $this->name())->latest()->first();
+        $sessionId = $payment?->provider_reference;
+        if (! $payment || ! $sessionId || str_starts_with((string) $sessionId, 'FAKE-')) {
+            return null;
+        }
+
+        $response = Http::withBasicAuth((string) config('nontix.xendit.secret_key'), '')
+            ->acceptJson()
+            ->get($this->baseUrl().'/sessions/'.$sessionId);
+
+        if ($response->failed()) {
+            Log::warning('[Xendit] recovery get session gagal', ['session' => $sessionId, 'status' => $response->status()]);
+
+            return null;
+        }
+
+        $data = $response->json() ?? [];
+        $status = strtoupper((string) data_get($data, 'status'));
+        $paymentId = data_get($data, 'payment_id');
+        $reference = (string) data_get($data, 'reference_id', '');
+        $amount = data_get($data, 'amount');
+        $currency = strtoupper((string) data_get($data, 'currency', ''));
+        $expectedAmount = (int) round((float) $order->total_harga);
+
+        if (! in_array($status, ['COMPLETED', 'PAID', 'SETTLED'], true)
+            || ! $paymentId
+            || $reference !== $order->kode_order
+            || ! is_numeric($amount)
+            || (int) round((float) $amount) !== $expectedAmount
+            || (int) round((float) $payment->jumlah) !== $expectedAmount
+            || $currency !== 'IDR') {
+            Log::warning('[Xendit] recovery verification mismatch', [
+                'order' => $order->kode_order,
+                'session' => $sessionId,
+                'status' => $status,
+                'reference_match' => $reference === $order->kode_order,
+                'amount_match' => is_numeric($amount) && (int) round((float) $amount) === $expectedAmount,
+                'currency' => $currency,
+            ]);
+
+            return null;
+        }
+
+        return ['session_id' => (string) $sessionId, 'data' => $data];
+    }
+
     public function voidPayment(Order $order): bool
     {
         if (! $this->isEnabled()) {

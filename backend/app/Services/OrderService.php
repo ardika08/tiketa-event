@@ -8,6 +8,7 @@ use App\Jobs\SendOrderPaidEmail;
 use App\Models\EmailLog;
 use App\Models\Event;
 use App\Models\Order;
+use App\Models\Payment;
 use App\Models\Ticket;
 use App\Models\TicketPass;
 use App\Models\TicketType;
@@ -23,8 +24,7 @@ class OrderService
     public function __construct(
         private VoucherService $vouchers,
         private PaymentManager $payments,
-    ) {
-    }
+    ) {}
 
     /**
      * Buat order baru: validasi kuota, reservasi sisa kuota, hitung total.
@@ -311,6 +311,117 @@ class OrderService
         SendOrderPaidEmail::dispatch($order->id);
 
         return $order->fresh($this->relations());
+    }
+
+    /**
+     * Restore a previously expired online order only after an operator has
+     * verified the gateway session. Re-reserves released stock atomically.
+     *
+     * @param  array<string, mixed>  $gatewayPayload  Verified Xendit session
+     */
+    public function recoverExpiredPaid(Order $order, Payment $payment, array $gatewayPayload): string
+    {
+        $result = DB::transaction(function () use ($order, $payment, $gatewayPayload) {
+            $lockedOrder = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+
+            if ($lockedOrder->status === OrderStatus::PAID) {
+                return 'already_paid';
+            }
+
+            if ($lockedOrder->status !== OrderStatus::EXPIRED) {
+                throw new \RuntimeException('Hanya order kadaluarsa yang bisa dipulihkan oleh perintah ini.');
+            }
+
+            if ($lockedOrder->tickets()->exists()) {
+                throw new \RuntimeException('Order kadaluarsa ini sudah memiliki tiket; pemulihan otomatis dihentikan untuk mencegah tiket ganda.');
+            }
+
+            $lockedPayment = Payment::whereKey($payment->id)
+                ->where('order_id', $lockedOrder->id)
+                ->where('provider', 'xendit')
+                ->lockForUpdate()
+                ->first();
+
+            if (! $lockedPayment || ! $lockedPayment->provider_reference) {
+                throw new \RuntimeException('Payment Xendit untuk order ini tidak ditemukan.');
+            }
+
+            $sessionId = (string) $lockedPayment->provider_reference;
+            $verifiedSessionId = (string) data_get($gatewayPayload, 'session_id', '');
+            $session = (array) data_get($gatewayPayload, 'data', []);
+            $status = strtoupper((string) data_get($session, 'status'));
+            $reference = (string) data_get($session, 'reference_id', '');
+            $amount = data_get($session, 'amount');
+            $currency = strtoupper((string) data_get($session, 'currency', ''));
+            $expectedAmount = (int) round((float) $lockedOrder->total_harga);
+
+            if ($verifiedSessionId !== $sessionId
+                || ! in_array($status, ['COMPLETED', 'PAID', 'SETTLED'], true)
+                || ! data_get($session, 'payment_id')
+                || $reference !== $lockedOrder->kode_order
+                || ! is_numeric($amount)
+                || (int) round((float) $amount) !== $expectedAmount
+                || (int) round((float) $lockedPayment->jumlah) !== $expectedAmount
+                || $currency !== 'IDR') {
+                throw new \RuntimeException('Data sesi gateway tidak lolos verifikasi ulang; tidak ada perubahan dilakukan.');
+            }
+
+            $items = $lockedOrder->items()->orderBy('ticket_type_id')->get();
+            if ($items->isEmpty()) {
+                throw new \RuntimeException('Order tidak memiliki item tiket.');
+            }
+
+            $requiredByType = $items->groupBy('ticket_type_id')->map(fn ($rows) => (int) $rows->sum('jumlah'));
+            $ticketTypes = [];
+            foreach ($requiredByType as $ticketTypeId => $required) {
+                $ticketType = TicketType::whereKey($ticketTypeId)->lockForUpdate()->first();
+                if (! $ticketType) {
+                    throw new \RuntimeException('Jenis tiket order tidak ditemukan.');
+                }
+                if (! $ticketType->hasStock($required)) {
+                    throw new \RuntimeException("Kuota tidak mencukupi untuk {$ticketType->nama_tiket}; perlu keputusan operator sebelum pemulihan.");
+                }
+                $ticketTypes[$ticketTypeId] = [$ticketType, $required];
+            }
+
+            foreach ($ticketTypes as [$ticketType, $required]) {
+                $ticketType->decrement('sisa_kuota', $required);
+                $ticketType->refresh();
+                StockLedger::record($ticketType, -$required, StockLedger::RECOVERY, $lockedOrder->kode_order);
+            }
+
+            if ($lockedOrder->voucher_id) {
+                Voucher::whereKey($lockedOrder->voucher_id)->increment('terpakai');
+            }
+
+            $now = now();
+            $lockedOrder->update(['status' => OrderStatus::PAID, 'paid_at' => $now]);
+            $lockedPayment->update([
+                'status' => PaymentStatus::SUCCESS,
+                'paid_at' => $now,
+                'metode' => 'xendit',
+                'payload' => array_merge($lockedPayment->payload ?? [], [
+                    'recovery' => [
+                        'source' => 'nontix:recover-xendit-order',
+                        'payment_id' => data_get($session, 'payment_id'),
+                        'verified_reference_id' => $reference,
+                        'verified_amount' => $expectedAmount,
+                        'verified_currency' => $currency,
+                        'verified_session_id' => $sessionId,
+                    ],
+                ]),
+            ]);
+
+            $this->generateTickets($lockedOrder->fresh());
+
+            return 'recovered';
+        });
+
+        if ($result === 'recovered') {
+            SendOrderPaidEmail::dispatch($order->id);
+        }
+
+        return $result;
     }
 
     /**
