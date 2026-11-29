@@ -15,6 +15,7 @@ import Ticket from './pages/public/Ticket'
 import Invoice from './pages/public/Invoice'
 import ResendTicket from './pages/public/ResendTicket'
 import TicketPreview from './pages/public/TicketPreview'
+import Addon from './pages/public/Addon'
 import Help from './pages/public/Help'
 import NotFound from './pages/public/NotFound'
 
@@ -70,6 +71,7 @@ export default function App() {
               <Route path="/tiket/saya" element={<Ticket />} />
               <Route path="/tiket/kirim-ulang" element={<ResendTicket />} />
               <Route path="/tiket/preview" element={<TicketPreview />} />
+              <Route path="/tiket/addon" element={<Addon />} />
               <Route path="/invoice" element={<Invoice />} />
               <Route path="/bantuan" element={<Help />} />
             </Route>

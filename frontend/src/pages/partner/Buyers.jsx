@@ -454,6 +454,11 @@ export default function Buyers() {
                       <td className="px-5 py-3">
                         <p className="font-semibold text-slate-800">{b.nama}</p>
                         <p className="font-mono text-xs text-slate-400">{b.kode_order}</p>
+                        {b.is_addon && (
+                          <p className="mt-0.5 text-[11px] font-semibold text-sky-700">
+                            Addon dari {b.addon_dari_kode || 'pesanan sebelumnya'}
+                          </p>
+                        )}
                       </td>
                       <td className="px-5 py-3">
                         <p className="text-slate-600">{b.email}</p>

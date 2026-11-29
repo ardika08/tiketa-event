@@ -248,6 +248,7 @@ function EventFormEditor({ id }) {
           jam_masuk_mulai: t.jam_masuk_mulai || null,
           jam_masuk_selesai: t.jam_masuk_selesai || null,
           gambar_url: t.gambar_url || null,
+          is_addon: !!t.is_addon,
           session_ids: ticketSessionIds(t),
         }
         if (t.id) {
@@ -602,6 +603,7 @@ function EventFormEditor({ id }) {
                   jam_masuk_mulai: '',
                   jam_masuk_selesai: '',
                   gambar_url: '',
+                  is_addon: false,
                   session_ids: [],
                 }
                 setTiket((l) => [...l, baru])
@@ -801,6 +803,23 @@ function EventFormEditor({ id }) {
                 previewClassName="h-16 w-28"
               />
             </div>
+
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300"
+                checked={!!draft.is_addon}
+                onChange={(e) => ubahDraft('is_addon', e.target.checked)}
+              />
+              <span>
+                <span className="block text-sm font-semibold text-slate-800">Jadikan tiket addon</span>
+                <span className="mt-0.5 block text-xs text-slate-500">
+                  Addon hanya bisa dibeli orang yang <b>sudah punya tiket lunas</b> di event ini,
+                  dengan memasukkan kode pesanan sebelumnya. Cocok untuk tiket pasangan/keluarga
+                  dengan harga khusus. Addon tidak muncul di halaman event publik.
+                </span>
+              </span>
+            </label>
 
             {eventSessions.length > 0 && (
               <div>

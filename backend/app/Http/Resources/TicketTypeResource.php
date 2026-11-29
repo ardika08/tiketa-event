@@ -27,6 +27,8 @@ class TicketTypeResource extends JsonResource
             'status' => $this->status,
             // Partner butuh tahu tiketnya disembunyikan dari publik atau tidak.
             'sembunyi' => (bool) $this->sembunyi,
+            // Addon: hanya bisa dibeli lewat alur Beli Addon dengan kode induk.
+            'is_addon' => (bool) $this->is_addon,
             'session_ids' => $this->whenLoaded('sessions', fn () => $this->sessions->pluck('id')->values()->all()),
             'sessions' => EventSessionResource::collection($this->whenLoaded('sessions')),
         ];

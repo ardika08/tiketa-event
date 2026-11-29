@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\Partner\StaffController;
 use App\Http\Controllers\Api\Partner\TicketTypeController;
 use App\Http\Controllers\Api\Partner\UploadController;
 use App\Http\Controllers\Api\Partner\VoucherController as PartnerVoucherController;
+use App\Http\Controllers\Api\Public\AddonOrderController as PublicAddonController;
 use App\Http\Controllers\Api\Public\EventController as PublicEventController;
 use App\Http\Controllers\Api\Public\OrderController as PublicOrderController;
 use App\Http\Controllers\Api\Public\PaymentController as PublicPaymentController;
@@ -44,6 +45,15 @@ Route::post('/vouchers/validate', [PublicVoucherController::class, 'validate']);
 
 Route::post('/orders', [PublicOrderController::class, 'store']);
 Route::get('/orders/{kodeOrder}', [PublicOrderController::class, 'show']);
+
+// Addon: wajib kode pesanan induk yang lunas, jadi tidak bisa dipakai untuk
+// membeli tiket murah tanpa pernah membeli tiket utama.
+// Throttle karena kode pesanan bisa ditebak dan endpoint ini membuka data
+// pembeli (nama + email tersamar).
+Route::post('/addons/validate', [PublicAddonController::class, 'validateCode'])
+    ->middleware('throttle:10,10');
+Route::post('/addons', [PublicAddonController::class, 'store'])
+    ->middleware('throttle:10,10');
 
 Route::get('/tickets', [PublicTicketController::class, 'show']);
 // Rate limit: endpoint publik ini mengirim e-mail ke alamat pembeli, jadi

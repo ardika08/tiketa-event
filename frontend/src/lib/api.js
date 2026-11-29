@@ -232,6 +232,9 @@ export const publicApi = {
   order: (kode) => api.get(`/orders/${kode}`, { auth: false }),
   tickets: (params) => api.get(`/tickets${query(params)}`, { auth: false }),
   resendTicket: (payload) => api.post('/tickets/resend', payload, { auth: false }),
+  // Addon: validasi kode pesanan induk, lalu buat pesanan addon tertaut.
+  validateAddonCode: (payload) => api.post('/addons/validate', payload, { auth: false }),
+  createAddon: (payload) => api.post('/addons', payload, { auth: false }),
   payFake: (kode) => api.get(`/payments/${kode}/fake`, { auth: false }),
   paymentStatus: (kode) => api.get(`/payments/${kode}/status`, { auth: false }),
   syncPayment: (kode) => api.get(`/payments/${kode}/sync`, { auth: false }),

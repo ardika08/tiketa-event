@@ -227,6 +227,7 @@ class TicketTypeController extends PartnerController
             // Dipakai untuk tiket khusus (undangan / komplementer / OTS) yang
             // tetap dijual lewat penjualan manual.
             'sembunyi' => ['sometimes', 'boolean'],
+            'is_addon' => ['sometimes', 'boolean'],
         ]);
     }
 }

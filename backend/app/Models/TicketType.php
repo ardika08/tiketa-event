@@ -25,6 +25,7 @@ class TicketType extends Model
         'jam_masuk_selesai',
         'gambar_url',
         'is_bundle',
+        'is_addon',
         'status',
         // Tersembunyi dari halaman publik, tapi masih bisa dijual manual.
         'sembunyi',
@@ -68,6 +69,10 @@ class TicketType extends Model
         return [
             'harga' => 'decimal:2',
             'is_bundle' => 'boolean',
+            // Penanda addon: hanya bisa dibeli lewat alur "Beli Addon" yang
+            // memvalidasi kode pesanan induk. Cast eksplisit supaya nilai dari
+            // SQLite/MySQL tetap boolean, bukan 0/1 yang truthy di JSON.
+            'is_addon' => 'boolean',
             // boolean() eksplisit supaya nilai dari DB tetap true/false, bukan
             // 1/0 atau string "0" yang ternyata truthy di JavaScript.
             'sembunyi' => 'boolean',

@@ -22,6 +22,7 @@ class Order extends Model
 
     protected $fillable = [
         'event_id',
+        'addon_dari_order_id',
         'kode_order',
         'nama_pembeli',
         'email',
@@ -71,6 +72,26 @@ class Order extends Model
     public function event(): BelongsTo
     {
         return $this->belongsTo(Event::class);
+    }
+
+    /**
+     * Pesanan induk kalau pesanan ini adalah pembelian addon.
+     * Null berarti pesanan biasa.
+     */
+    public function addonDari(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'addon_dari_order_id');
+    }
+
+    /** Pesanan addon yang lahir dari pesanan ini. */
+    public function addonOrders(): HasMany
+    {
+        return $this->hasMany(self::class, 'addon_dari_order_id');
+    }
+
+    public function isAddon(): bool
+    {
+        return $this->addon_dari_order_id !== null;
     }
 
     public function voucher(): BelongsTo

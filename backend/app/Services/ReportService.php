@@ -231,6 +231,8 @@ class ReportService
                 'items.ticketType:id,nama_tiket',
                 'tickets:id,order_id,kode_tiket,status_kehadiran',
                 'pembuat:id,nama',
+                // Pesanan induk untuk menampilkan "Addon dari NTX-XXXX".
+                'addonDari:id,kode_order',
             ])
             // Hanya field formulir milik event tersebut; jawaban mentah di
             // form_data tidak ikut diekspor mentah-mentah.
@@ -258,6 +260,10 @@ class ReportService
                 'event' => $order->event?->nama_event,
                 'tiket' => $order->items->map(fn ($i) => $i->ticketType?->nama_tiket.' x'.$i->jumlah)->implode(', '),
                 'jumlah' => $order->items->sum('jumlah'),
+                // Addon tidak mengubah total pendapatan, tapi harus kelihatan
+                // supaya klien tahu baris ini bukan pembeli baru.
+                'is_addon' => $order->isAddon(),
+                'addon_dari_kode' => $order->addonDari?->kode_order,
                 'jumlah_tiket_dibatalkan' => (int) $order->jumlah_tiket_dibatalkan,
                 'total' => (float) $order->total_harga,
                 'status' => $order->status,

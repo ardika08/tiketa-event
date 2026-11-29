@@ -51,7 +51,9 @@ class EventResource extends JsonResource
                     return $semua;
                 }
 
-                // Publik: buang yang berhenti dijual DAN yang disembunyikan.
+                // Publik: buang yang berhenti dijual, yang disembunyikan,
+                // DAN yang ditandai addon. Addon hanya boleh dibeli lewat
+                // alur "Beli Addon" yang memvalidasi kode pesanan induk.
                 //
                 // Dua hal berbeda yang harus diperlakukan berbeda:
                 //   status nonaktif = berhenti dijual, dilarang masuk checkout
@@ -62,6 +64,7 @@ class EventResource extends JsonResource
                 return $semua
                     ->where('status', 'aktif')
                     ->where('sembunyi', false)
+                    ->where('is_addon', false)
                     ->values();
             })),
             'formFields' => $this->whenLoaded('formFields', fn () => $this->formFields

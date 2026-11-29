@@ -62,6 +62,15 @@ class OrderService
                     ]);
                 }
 
+                // Addon TIDAK boleh dibeli lewat checkout biasa: harganya murah
+                // karena hanya untuk pelengkap rombongan. Jalurnya harus lewat
+                // alur addon yang memvalidasi kode pesanan induk.
+                if ($ticketType->is_addon) {
+                    throw ValidationException::withMessages([
+                        'items' => "Tiket {$ticketType->nama_tiket} adalah tiket addon. Beli lewat halaman Beli Addon dengan kode pesanan sebelumnya.",
+                    ]);
+                }
+
                 $jumlah = (int) $row['jumlah'];
 
                 if ($jumlah < 1) {
@@ -414,8 +423,96 @@ class OrderService
     }
 
     /**
-     * @return array<int, string>
+     * Buat pesanan addon yang tertaut ke pesanan induk.
+     *
+     * Berbeda dari create():
+     *  - Addon dibeli setelah tiket utama, jadi WAJIB ada pesanan induk lunas.
+     *  - Addon langsung lunas dan tiket+QR dibuat saat itu juga (alurnya mirip
+     *    penjualan manual: pembeli datang lagi untuk melengkapi rombongan).
+     *  - jenis tiket addon dipaksa `is_addon`, jadi tidak bisa dipakai untuk
+     *    membeli tiket utama dengan harga murah lewat jalur ini.
+     *
+     * @param  array{nama:string, email:?string, whatsapp:?string}  $buyer
      */
+    public function createAddon(Order $induk, TicketType $addon, array $buyer, int $jumlah = 1): Order
+    {
+        if (! $addon->is_addon) {
+            throw ValidationException::withMessages([
+                'ticket_type_id' => 'Tiket ini bukan tiket addon.',
+            ]);
+        }
+
+        if ($addon->status !== 'aktif') {
+            throw ValidationException::withMessages([
+                'ticket_type_id' => "Tiket {$addon->nama_tiket} sudah tidak dijual.",
+            ]);
+        }
+
+        if ($jumlah < 1) {
+            throw ValidationException::withMessages(['jumlah' => 'Jumlah addon tidak valid.']);
+        }
+
+        $order = DB::transaction(function () use ($induk, $addon, $buyer, $jumlah) {
+            /** @var TicketType $addon */
+            $addon = TicketType::whereKey($addon->id)->lockForUpdate()->firstOrFail();
+
+            if (! $addon->hasStock($jumlah)) {
+                throw ValidationException::withMessages([
+                    'jumlah' => "Sisa kuota {$addon->nama_tiket} tidak mencukupi (tersisa {$addon->sisa_kuota}).",
+                ]);
+            }
+
+            $total = (float) $addon->harga * $jumlah;
+
+            $order = Order::create([
+                'event_id' => $induk->event_id,
+                'addon_dari_order_id' => $induk->id,
+                'nama_pembeli' => $buyer['nama'],
+                'email' => $buyer['email'] ?? $induk->email,
+                'whatsapp' => $buyer['whatsapp'] ?? $induk->whatsapp,
+                'subtotal' => $total,
+                'diskon' => 0,
+                'total_harga' => $total,
+                'biaya_layanan' => (float) config('nontix.service_fee') * $jumlah,
+                'status' => OrderStatus::PAID,
+                'paid_at' => now(),
+                'sumber' => Order::SUMBER_ONLINE,
+            ]);
+
+            $order->items()->create([
+                'ticket_type_id' => $addon->id,
+                'jumlah' => $jumlah,
+                'harga_satuan' => $addon->harga,
+                'subtotal' => $total,
+            ]);
+
+            $addon->decrement('sisa_kuota', $jumlah);
+            $addon->refresh();
+
+            StockLedger::record($addon, -$jumlah, StockLedger::SALE, $order->kode_order);
+
+            $order->payments()->create([
+                'jumlah' => $total,
+                'status' => PaymentStatus::SUCCESS,
+                'paid_at' => now(),
+                'metode' => 'addon',
+                'provider' => 'addon',
+                'payload' => [
+                    'sumber' => 'addon',
+                    'order_induk' => $induk->kode_order,
+                ],
+            ]);
+
+            $this->generateTickets($order);
+
+            return $order->fresh($this->relations());
+        });
+
+        SendOrderPaidEmail::dispatch($order->id, EmailLog::JENIS_MANUAL_ORDER);
+
+        return $order;
+    }
+
     public function relations(): array
     {
         return [
