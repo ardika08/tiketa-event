@@ -1,44 +1,102 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import QRCode from 'qrcode'
 import { toPng } from 'html-to-image'
 import { Ticket as TicketIcon, CalendarDays, Download, RefreshCw, Info, Layers, Loader2 } from 'lucide-react'
 import { Button, Card, Badge, EmptyState } from '../../components/ui'
 import { formatTanggal } from '../../lib/utils'
+import { buildTicketAccessLink, TICKET_ACCESS_BASE_URL } from '../../lib/ticketAccess'
+import { initialQrLoadState, initialTicketLoadState, qrLoadReducer, ticketLoadReducer } from '../../lib/ticketLoadState'
 import { useOrder } from '../../context/OrderContext'
 
 /**
  * QR ASLI (scannable) — bukan placeholder. Digambar 3x ukuran tampilan
  * di canvas supaya tajam di layar retina.
  */
-function QrCanvas({ value, size = 160 }) {
+function QrCanvas({ value, orderCode, size = 160 }) {
   const ref = useRef(null)
+  const [qrState, dispatchQrState] = useReducer(qrLoadReducer, initialQrLoadState)
 
   useEffect(() => {
-    if (!ref.current || !value) return
-    QRCode.toCanvas(ref.current, value, {
-      width: size * 3,
-      margin: 1,
-      errorCorrectionLevel: 'M',
-      color: { dark: '#0f172a', light: '#ffffff' },
-    })
+    let active = true
+    dispatchQrState({ type: 'started' })
+
+    if (!ref.current || !value) {
+      dispatchQrState({ type: 'failed' })
+      return () => { active = false }
+    }
+
+    Promise.resolve()
+      .then(() => QRCode.toCanvas(ref.current, value, {
+        width: size * 3,
+        margin: 1,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#0f172a', light: '#ffffff' },
+      }))
       .then(() => {
+        if (!active) return
         if (ref.current) {
           ref.current.style.width = `${size}px`
           ref.current.style.height = `${size}px`
         }
+        dispatchQrState({ type: 'rendered' })
       })
-      .catch(() => {})
-  }, [value, size])
+      .catch(() => {
+        if (active) dispatchQrState({ type: 'failed' })
+      })
+
+    return () => { active = false }
+  }, [value, size, qrState.attempt])
 
   return (
-    <div className="inline-block rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
+    <>
+      <div className="relative inline-block rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
       <canvas
         ref={ref}
         style={{ width: size, height: size, maxWidth: size, maxHeight: size }}
-        className="block rounded-lg"
+        className={`block rounded-lg ${qrState.status === 'ready' ? '' : 'opacity-0'}`}
+        aria-hidden={qrState.status !== 'ready'}
       />
-    </div>
+      {qrState.status === 'loading' && (
+        <div role="status" aria-live="polite" className="absolute inset-3 flex flex-col items-center justify-center gap-2 rounded-lg bg-white text-xs text-slate-500">
+          <Loader2 size={20} className="animate-spin text-brand-600" aria-hidden="true" />
+          <span>Menyiapkan QR...</span>
+        </div>
+      )}
+      {qrState.status === 'error' && (
+        <div role="status" className="absolute inset-3 flex flex-col items-center justify-center gap-2 rounded-lg bg-white px-2 text-center text-xs text-slate-600">
+          <p>QR belum bisa ditampilkan.</p>
+          <Button type="button" variant="secondary" size="sm" onClick={() => dispatchQrState({ type: 'retry' })}>
+            <RefreshCw size={13} aria-hidden="true" /> Coba lagi
+          </Button>
+        </div>
+      )}
+      </div>
+      {qrState.status === 'error' && (
+        <div className="mt-2 max-w-[260px] text-center text-[11px] text-slate-600">
+          <p>Kunjungi link ini dan masukkan kode pesanan Anda setelah tanda =:</p>
+          <a
+            href={TICKET_ACCESS_BASE_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-1 block break-all text-brand-700 underline"
+          >
+            {TICKET_ACCESS_BASE_URL}
+          </a>
+          <p className="mt-1">Kode pesanan: <code className="font-semibold text-slate-800">{orderCode || 'tidak tersedia'}</code></p>
+          {orderCode && (
+            <a
+              href={buildTicketAccessLink(orderCode)}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-1 inline-block font-semibold text-brand-700 underline"
+            >
+              Buka langsung dengan kode pesanan
+            </a>
+          )}
+        </div>
+      )}
+    </>
   )
 }
 
@@ -74,16 +132,26 @@ export default function Ticket() {
   const { order, refreshOrder } = useOrder()
   const [searchParams] = useSearchParams()
   const [downloadingId, setDownloadingId] = useState(null)
+  const [loadState, dispatchLoadState] = useReducer(ticketLoadReducer, initialTicketLoadState)
+  const [retryCount, setRetryCount] = useState(0)
+  const kode = searchParams.get('kode')
 
   useEffect(() => {
-    const kode = searchParams.get('kode')
-    if (kode) {
-      refreshOrder(kode).catch(() => {})
-    } else if (!order) {
-      refreshOrder().catch(() => {})
-    }
+    let active = true
+    dispatchLoadState({ type: 'started' })
+
+    refreshOrder(kode || undefined)
+      .then((loadedOrder) => {
+        if (active) dispatchLoadState({ type: 'resolved', order: loadedOrder })
+      })
+      .catch(() => {
+        if (active) dispatchLoadState({ type: 'failed' })
+      })
+
+    return () => { active = false }
+    // refreshOrder changes identity when it updates the order context; only re-fetch on explicit retry or URL code change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [kode, retryCount])
 
   const handleDownloadFullTicket = async (kodeTiket, filename) => {
     const cardId = `ticket-card-${kodeTiket}`
@@ -110,7 +178,49 @@ export default function Ticket() {
     }
   }
 
-  if (!order) {
+  if (loadState.status === 'loading' || (loadState.status === 'ready' && !order)) {
+    return (
+      <div className="container-page py-20">
+        <Card>
+          <div role="status" aria-live="polite" className="flex items-center justify-center gap-3 px-5 py-12 text-slate-600">
+            <Loader2 size={22} className="animate-spin text-brand-600" aria-hidden="true" />
+            <div>
+              <h1 className="font-semibold text-slate-900">Memuat e-tiket...</h1>
+              <p className="mt-1 text-sm">Sedang mengambil detail pesanan dan tiket.</p>
+            </div>
+          </div>
+        </Card>
+      </div>
+    )
+  }
+
+  if (loadState.status === 'error') {
+    return (
+      <div className="container-page py-20">
+        <Card>
+          <div role="alert" className="flex flex-col items-center px-5 py-12 text-center">
+            <Info size={30} className="mb-3 text-amber-600" aria-hidden="true" />
+            <h1 className="font-semibold text-slate-900">E-tiket belum bisa dimuat</h1>
+            <p className="mt-2 max-w-sm text-sm text-slate-600">
+              Permintaan pemuatan gagal. Periksa koneksi internet, lalu coba lagi. Ini belum berarti tiket tidak tersedia.
+            </p>
+            <Button
+              type="button"
+              className="mt-5"
+              onClick={() => {
+                dispatchLoadState({ type: 'started' })
+                setRetryCount((count) => count + 1)
+              }}
+            >
+              <RefreshCw size={15} aria-hidden="true" /> Coba lagi
+            </Button>
+          </div>
+        </Card>
+      </div>
+    )
+  }
+
+  if (loadState.status === 'empty') {
     return (
       <div className="container-page py-20">
         <Card>
@@ -243,7 +353,7 @@ export default function Ticket() {
                       )}
 
                       <div className="my-1.5">
-                        <QrCanvas value={pass.kode_qr} size={150} />
+                        <QrCanvas value={pass.kode_qr} orderCode={order.kode_order} size={150} />
                       </div>
 
                       <p className="break-all rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-0.5 font-mono text-xs font-bold tracking-widest text-slate-800">
