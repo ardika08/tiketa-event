@@ -6,6 +6,7 @@ use App\Enums\OrderStatus;
 use App\Jobs\SendOrderPaidEmail;
 use App\Models\Order;
 use App\Models\Voucher;
+use App\Services\ReportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Tests\Concerns\InteractsWithNontix;
@@ -150,6 +151,37 @@ class OrderFlowTest extends TestCase
         $this->assertSame(20000.0, (float) $res->json('data.diskon'));
         $this->assertSame(180000.0, (float) $res->json('data.total_harga'));
         $this->assertSame(1, Voucher::where('kode', 'DISKON10')->first()->terpakai);
+    }
+
+    public function test_checkout_snapshots_voucher_code_for_buyer_exports(): void
+    {
+        Queue::fake();
+        [$event, $organizer, $single] = $this->scenario();
+
+        $voucher = $organizer->vouchers()->create([
+            'event_id' => $event->id,
+            'kode' => 'HISTORIC10', 'tipe_diskon' => 'persen', 'nilai' => 10,
+            'kuota' => 10, 'status' => 'aktif', 'berlaku_sampai' => now()->addDay(),
+        ]);
+
+        $kodeOrder = $this->postJson('/api/orders', [
+            'event_id' => $event->id,
+            'nama' => 'Budi',
+            'email' => 'budi@mail.com',
+            'whatsapp' => '08123456789',
+            'voucher_code' => 'historic10',
+            'items' => [['ticket_type_id' => $single->id, 'jumlah' => 1]],
+        ])->assertCreated()->json('data.kode_order');
+
+        $order = Order::where('kode_order', $kodeOrder)->firstOrFail();
+        $this->assertSame('HISTORIC10', $order->kode_voucher);
+
+        $voucher->update(['kode' => 'RENAMED10']);
+        $voucher->delete();
+
+        $buyer = collect(app(ReportService::class)->partnerBuyers($organizer->id))
+            ->firstWhere('kode_order', $kodeOrder);
+        $this->assertSame('HISTORIC10', $buyer['kode_voucher']);
     }
 
     public function test_fake_payment_marks_paid_and_dispatches_email(): void

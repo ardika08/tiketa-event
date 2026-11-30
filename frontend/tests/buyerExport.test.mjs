@@ -1,6 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendBuyerFormColumns } from '../src/lib/buyerExport.js'
+import { appendBuyerCouponColumn, appendBuyerFormColumns } from '../src/lib/buyerExport.js'
+
+test('voucher code column identifies buyers and stays blank when not used', () => {
+  const rows = [['Kode Pesanan', 'Nama Pembeli'], ['NTX-A1', 'Budi'], ['NTX-A2', 'Siti']]
+  const buyers = [{ kode_voucher: 'HEMAT100' }, { kode_voucher: null }]
+  assert.deepEqual(appendBuyerCouponColumn(rows, buyers), [
+    ['Kode Pesanan', 'Kode Voucher', 'Nama Pembeli'],
+    ['NTX-A1', 'HEMAT100', 'Budi'],
+    ['NTX-A2', '', 'Siti'],
+  ])
+})
 
 test('one column per field name, answers from every ticket type merged', () => {
   const buyers = [

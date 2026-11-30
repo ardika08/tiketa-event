@@ -32,6 +32,7 @@ class Order extends Model
         'threads',
         'form_data',
         'voucher_id',
+        'kode_voucher',
         'subtotal',
         'diskon',
         'total_harga',

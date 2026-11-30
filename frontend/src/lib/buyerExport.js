@@ -10,6 +10,21 @@
 
 const label = (value) => value === null || value === undefined ? '' : String(value).trim()
 
+/** Sisipkan kode voucher di samping kode pesanan agar pemakai mudah dikenali. */
+export function appendBuyerCouponColumn([headers, ...rows], buyers) {
+  const orderCodeIndex = headers.findIndex((header) => label(header).toLowerCase() === 'kode pesanan')
+  const index = orderCodeIndex === -1 ? headers.length : orderCodeIndex + 1
+
+  return [
+    [...headers.slice(0, index), 'Kode Voucher', ...headers.slice(index)],
+    ...rows.map((row, rowIndex) => [
+      ...row.slice(0, index),
+      label(buyers[rowIndex]?.kode_voucher),
+      ...row.slice(index),
+    ]),
+  ]
+}
+
 /** Satu kolom per label field; jawaban semua jenis tiket digabung. */
 export function appendBuyerFormColumns([headers, ...rows], buyers) {
   const order = new Map()

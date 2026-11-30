@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Event;
 use App\Models\Order;
 use App\Models\Organizer;
+use App\Models\Voucher;
 use App\Services\OrderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Concerns\InteractsWithNontix;
@@ -147,6 +148,25 @@ class PembeliPdfTest extends TestCase
         $this->assertStringNotContainsString($pending->kode_order, $teks);
         // Yang tidak ikut tetap dilaporkan jumlahnya, tidak disembunyikan.
         $this->assertMatchesRegularExpression('/\d+ pesanan batal/u', $teks);
+    }
+
+    public function test_pdf_pembeli_menampilkan_kode_voucher(): void
+    {
+        $this->butuhPdftotext();
+
+        [$user, $organizer, $event, , $orders] = $this->skenario();
+        $voucher = Voucher::create([
+            'organizer_id' => $organizer->id,
+            'event_id' => $event->id,
+            'kode' => 'HEMAT100',
+            'tipe_diskon' => 'persen',
+            'nilai' => 100,
+            'status' => 'aktif',
+        ]);
+        $orders[0]->update(['voucher_id' => $voucher->id, 'kode_voucher' => 'HEMAT100']);
+
+        $res = $this->actingAs($user)->get('/api/partner/buyers/pdf');
+        $this->assertStringContainsString('HEMAT100', $this->teksPdf($res->getContent()));
     }
 
     public function test_nomor_halaman_muncul_sekali_per_halaman(): void

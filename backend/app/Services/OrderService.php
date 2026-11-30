@@ -105,6 +105,7 @@ class OrderService
                 'threads' => $buyer['threads'] ?? null,
                 'form_data' => $buyer['form_data'] ?? null,
                 'voucher_id' => $voucher?->id,
+                'kode_voucher' => $voucher?->kode,
                 'subtotal' => $subtotal,
                 'diskon' => $diskon,
                 'total_harga' => $subtotal - $diskon,

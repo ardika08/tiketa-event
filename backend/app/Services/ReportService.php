@@ -230,6 +230,7 @@ class ReportService
                 'event:id,nama_event',
                 'items.ticketType:id,nama_tiket',
                 'tickets:id,order_id,kode_tiket,status_kehadiran',
+                'voucher:id,kode',
                 'pembuat:id,nama',
                 // Pesanan induk untuk menampilkan "Addon dari NTX-XXXX".
                 'addonDari:id,kode_order',
@@ -254,6 +255,9 @@ class ReportService
                 'threads' => $order->threads,
                 'form_data' => $order->form_data,
                 'form_export' => $this->formExport($order),
+                // Snapshot menjaga kode historis; relasi jadi fallback untuk
+                // order lama yang tidak punya snapshot (mis. voucher terhapus).
+                'kode_voucher' => $order->kode_voucher ?: $order->voucher?->kode,
                 'ticket_names' => $order->items->mapWithKeys(
                     fn ($i) => [(string) $i->ticket_type_id => $i->ticketType?->nama_tiket]
                 )->all(),

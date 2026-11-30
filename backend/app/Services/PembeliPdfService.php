@@ -60,6 +60,7 @@ class PembeliPdfService
             ->values()
             ->map(fn (array $b) => [
                 'kode' => $b['kode_order'],
+                'voucher' => $b['kode_voucher'] ?: '—',
                 'tanggal' => $this->waktu($b['tanggal'] ?? null),
                 'nama' => $b['nama'] ?: '—',
                 'kontak' => $this->kontak($b),

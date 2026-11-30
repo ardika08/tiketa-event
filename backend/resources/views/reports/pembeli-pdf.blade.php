@@ -173,14 +173,15 @@
     <table class="data">
         <thead>
             <tr>
-                <th style="width:50pt;">Tanggal</th>
-                <th style="width:60pt;">Kode</th>
-                <th style="width:86pt;">Pembeli</th>
-                <th style="width:97pt;">Kontak</th>
-                <th style="width:76pt;">Tiket</th>
+                <th style="width:46pt;">Tanggal</th>
+                <th style="width:55pt;">Kode</th>
+                <th style="width:45pt;">Voucher</th>
+                <th style="width:78pt;">Pembeli</th>
+                <th style="width:91pt;">Kontak</th>
+                <th style="width:68pt;">Tiket</th>
                 <th style="width:22pt;" class="tengah">Jml</th>
-                <th style="width:50pt;" class="num">Total</th>
-                <th style="width:68pt;">Sumber</th>
+                <th style="width:55pt;" class="num">Total</th>
+                <th style="width:60pt;">Sumber</th>
             </tr>
         </thead>
         <tbody>
@@ -194,6 +195,7 @@
                 <tr class="{{ $gantiEvent ? 'ulang' : '' }}">
                     <td>{{ $b['tanggal'] }}</td>
                     <td class="mono">{{ $b['kode'] }}</td>
+                    <td class="mono">{{ $b['voucher'] }}</td>
                     <td><span class="nama">{{ $b['nama'] }}</span><br><span class="netral">{{ $b['event'] }}</span></td>
                     <td class="kontak">{!! nl2br(e($b['kontak'])) !!}</td>
                     <td>{{ $b['tiket'] }}</td>
@@ -203,7 +205,7 @@
                 </tr>
             @endforeach
             <tr class="total">
-                <td colspan="5">TOTAL {{ number_format($ringkasan['pesanan'], 0, ',', '.') }} PESANAN</td>
+                <td colspan="6">TOTAL {{ number_format($ringkasan['pesanan'], 0, ',', '.') }} PESANAN</td>
                 <td class="tengah">{{ number_format($ringkasan['tiket'], 0, ',', '.') }}</td>
                 <td class="num">{{ number_format($ringkasan['nilai'], 0, ',', '.') }}</td>
                 <td></td>
