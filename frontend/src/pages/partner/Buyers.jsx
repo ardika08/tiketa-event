@@ -5,7 +5,7 @@ import { partnerApi } from '../../lib/api'
 import { useApi } from '../../lib/useApi'
 import { formatRupiah, formatTanggal } from '../../lib/utils'
 import { downloadXlsx, namaFileXlsx } from '../../lib/csv'
-import { appendBuyerCouponColumn, appendBuyerFormColumns } from '../../lib/buyerExport'
+import { appendBuyerCouponColumn, appendBuyerFormColumns, exportableBuyers } from '../../lib/buyerExport'
 import BulkTicketCancellation from '../../components/BulkTicketCancellation'
 
 const PER_PAGE = 6
@@ -305,17 +305,34 @@ export default function Buyers() {
     setEksporLoading(true)
     setNotif(null)
     try {
+      // Pembeli kadaluarsa tidak ikut diekspor: order-nya tidak pernah lunas,
+      // tiket tidak terbit, jadi barisnya cuma menambah data palsu di rekap.
+      // Daftar yang sama dipakai untuk baris, kolom voucher, dan kolom
+      // formulir — kolom tambahan dicocokkan per indeks baris.
+      const daftar = exportableBuyers(filtered)
+      if (daftar.length === 0) {
+        setNotif({ ok: false, text: 'Tidak ada pembeli yang bisa diekspor — semua baris yang tampil sudah kadaluarsa.' })
+        return
+      }
+
       const header = ['Kode Pesanan', 'Nama Pembeli', 'Email', 'WhatsApp', 'Instagram', 'TikTok', 'Threads', 'Event', 'Tiket', 'Jumlah', 'Total', 'Status', 'Sumber', 'Metode Bayar', 'Diinput Oleh', 'Tanggal']
-      const body = filtered.map((b) => [
+      const body = daftar.map((b) => [
         b.kode_order, b.nama, b.email, b.whatsapp, b.instagram, b.tiktok, b.threads,
         b.event, b.tiket, Number(b.jumlah) || 0, Number(b.total) || 0, b.status,
         b.sumber === 'manual' ? 'Manual' : 'Online',
         LABEL_METODE[b.metode_bayar] || '', b.dibuat_oleh || '',
         formatTanggal(b.tanggal, { withTime: true }),
       ])
-      const rowsWithCoupon = appendBuyerCouponColumn([header, ...body], filtered)
-      await downloadXlsx(namaFileXlsx('data-pembeli'), appendBuyerFormColumns(rowsWithCoupon, filtered))
-      setNotif({ ok: true, text: 'File Excel berhasil diunduh.' })
+      const rowsWithCoupon = appendBuyerCouponColumn([header, ...body], daftar)
+      await downloadXlsx(namaFileXlsx('data-pembeli'), appendBuyerFormColumns(rowsWithCoupon, daftar))
+
+      const dilewati = filtered.length - daftar.length
+      setNotif({
+        ok: true,
+        text: dilewati > 0
+          ? `File Excel berhasil diunduh. ${dilewati} pesanan kadaluarsa tidak disertakan.`
+          : 'File Excel berhasil diunduh.',
+      })
     } catch (err) {
       setNotif({ ok: false, text: err?.message || 'Gagal menyiapkan file Excel.' })
     } finally {

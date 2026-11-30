@@ -147,7 +147,33 @@ class PembeliPdfTest extends TestCase
         $this->assertStringNotContainsString($batal->kode_order, $teks);
         $this->assertStringNotContainsString($pending->kode_order, $teks);
         // Yang tidak ikut tetap dilaporkan jumlahnya, tidak disembunyikan.
-        $this->assertMatchesRegularExpression('/\d+ pesanan batal/u', $teks);
+        $this->assertMatchesRegularExpression('/\d+ pesanan dibatalkan/u', $teks);
+    }
+
+    /**
+     * Pembeli kadaluarsa tidak boleh ikut PDF, dan jumlahnya dilaporkan
+     * terpisah dari pesanan yang dibatalkan maupun yang belum dibayar.
+     */
+    public function test_pembeli_kadaluarsa_tidak_ikut_dan_dihitung_terpisah(): void
+    {
+        $this->butuhPdftotext();
+
+        [$user, , $event, $kategori] = $this->skenario();
+        $kadaluarsa = $this->pesanan($event, $kategori->id, 'Pembeli Kadaluarsa', 'kadaluarsa');
+        $batal = $this->pesanan($event, $kategori->id, 'Pembeli Batal', 'dibatalkan');
+
+        $res = $this->actingAs($user)->get('/api/partner/buyers/pdf');
+        $teks = $this->teksPdf($res->getContent());
+
+        $this->assertStringContainsString('Pembeli Uji 1', $teks);
+        $this->assertStringNotContainsString($kadaluarsa->kode_order, $teks);
+        $this->assertStringNotContainsString('Pembeli Kadaluarsa', $teks);
+        $this->assertStringNotContainsString($batal->kode_order, $teks);
+        $this->assertStringContainsString('1 pesanan kadaluarsa', $teks);
+        $this->assertStringContainsString('1 pesanan dibatalkan', $teks);
+        // Ringkasan di kop memakai huruf besar semua (CSS uppercase di DomPDF
+        // tidak diubah di teks, jadi labelnya tertulis "PESANAN LUNAS").
+        $this->assertStringContainsString('PESANAN LUNAS', $teks);
     }
 
     public function test_pdf_pembeli_menampilkan_kode_voucher(): void

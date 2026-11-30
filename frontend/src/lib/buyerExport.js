@@ -10,6 +10,33 @@
 
 const label = (value) => value === null || value === undefined ? '' : String(value).trim()
 
+// Status yang tidak boleh masuk berkas ekspor Data Pembeli.
+//
+// `kadaluarsa` = order pending yang lewat batas bayar lalu ditutup sistem:
+// kuota dilepas, tiket tidak pernah terbit, uang tidak pernah masuk. Baris
+// seperti itu bukan pembeli, jadi hanya menambah baris kosong di Excel dan
+// bikin rekap partner salah hitung. Pesanan `dibatalkan` sengaja TIDAK ikut
+// dibuang: pembatalan biasanya tindakan partner sendiri (refund/permintaan
+// pembeli) dan jejaknya masih perlu terlihat.
+//
+// Order `pending` yang batas bayarnya sudah lewat tetapi belum diproses
+// penjadwal tetap ikut: statusnya masih bisa berubah jadi lunas lewat
+// rekonsiliasi gateway, jadi belum tentu kadaluarsa.
+const STATUS_DIKECUALIKAN = new Set(['kadaluarsa'])
+
+/**
+ * Saring pembeli yang boleh diekspor.
+ *
+ * Dipakai bersama `appendBuyerCouponColumn`/`appendBuyerFormColumns`, dan
+ * WAJIB memakai daftar yang sama dengan baris tabel Excel — kolom voucher dan
+ * kolom formulir dicocokkan per indeks baris, jadi kalau daftarnya beda,
+ * nilainya bergeser ke pembeli lain.
+ */
+export function exportableBuyers(buyers) {
+  const daftar = Array.isArray(buyers) ? buyers : []
+  return daftar.filter((buyer) => !STATUS_DIKECUALIKAN.has(label(buyer?.status).toLowerCase()))
+}
+
 /** Sisipkan kode voucher di samping kode pesanan agar pemakai mudah dikenali. */
 export function appendBuyerCouponColumn([headers, ...rows], buyers) {
   const orderCodeIndex = headers.findIndex((header) => label(header).toLowerCase() === 'kode pesanan')

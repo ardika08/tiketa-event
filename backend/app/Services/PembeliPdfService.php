@@ -48,9 +48,15 @@ class PembeliPdfService
         // dibayar belum tentu jadi pembeli. Keduanya dikeluarkan dari laporan
         // resmi, tetapi jumlahnya tetap dilaporkan di catatan supaya partner
         // tahu ada data yang tidak ikut — bukan disembunyikan.
+        //
+        // Kadaluarsa dipisah dari dibatalkan: bedanya penting. Dibatalkan =
+        // tindakan sadar (refund/permintaan pembeli). Kadaluarsa = pembeli
+        // tidak pernah menyelesaikan bayar sampai batas waktu habis, jadi
+        // datanya tidak berguna sebagai daftar pembeli.
         $lunas = $semua->filter(fn (array $b) => $this->statusLunas($b['status'] ?? null));
         $batal = $semua->filter(fn (array $b) => $this->statusBatal($b['status'] ?? null));
-        $belumBayar = $semua->count() - $lunas->count() - $batal->count();
+        $kadaluarsa = $semua->filter(fn (array $b) => $this->statusKadaluarsa($b['status'] ?? null));
+        $belumBayar = $semua->count() - $lunas->count() - $batal->count() - $kadaluarsa->count();
 
         $terpotong = max(0, $lunas->count() - self::MAKS_BARIS);
 
@@ -87,6 +93,7 @@ class PembeliPdfService
                 'nilai' => (float) $lunas->sum('total'),
             ],
             'jumlahBatal' => $batal->count(),
+            'jumlahKadaluarsa' => $kadaluarsa->count(),
             'jumlahBelumBayar' => $belumBayar,
             'terpotong' => $terpotong,
             'baris' => $baris,
@@ -223,19 +230,27 @@ class PembeliPdfService
      */
     private function statusLunas(OrderStatus|string|null $status): bool
     {
-        $nilai = $status instanceof \BackedEnum ? $status->value : (string) $status;
-
-        return $nilai === OrderStatus::PAID->value;
+        return $this->nilaiStatus($status) === OrderStatus::PAID->value;
     }
 
+    /**
+     * Dibatalkan = tindakan sadar (refund / permintaan pembeli).
+     * Kadaluarsa punya pemeriksa sendiri supaya jumlahnya bisa dilaporkan
+     * terpisah — keduanya sama-sama di luar laporan, tapi sebabnya beda.
+     */
     private function statusBatal(OrderStatus|string|null $status): bool
     {
-        $nilai = $status instanceof \BackedEnum ? $status->value : (string) $status;
+        return $this->nilaiStatus($status) === OrderStatus::CANCELLED->value;
+    }
 
-        return in_array($nilai, [
-            OrderStatus::CANCELLED->value,
-            OrderStatus::EXPIRED->value,
-        ], true);
+    private function statusKadaluarsa(OrderStatus|string|null $status): bool
+    {
+        return $this->nilaiStatus($status) === OrderStatus::EXPIRED->value;
+    }
+
+    private function nilaiStatus(OrderStatus|string|null $status): string
+    {
+        return $status instanceof \BackedEnum ? (string) $status->value : (string) $status;
     }
 
     private function waktu(?string $iso): string

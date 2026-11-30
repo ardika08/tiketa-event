@@ -287,12 +287,21 @@
     <b>Catatan penyusunan laporan</b><br>
     • Laporan ini memuat <b>hanya pesanan lunas</b>. Pesanan batal dan kedaluwarsa tidak dihitung sebagai pembeli.<br>
     • Periode: <b>seluruh data</b> yang tercatat pada akun penyelenggara, bukan satu bulan tertentu.<br>
-    @if ($jumlahBelumBayar > 0 || $jumlahBatal > 0)
+    @if ($jumlahBelumBayar > 0 || $jumlahBatal > 0 || $jumlahKadaluarsa > 0)
         • Tidak ikut dalam laporan:
-        @if ($jumlahBelumBayar > 0) <b>{{ number_format($jumlahBelumBayar, 0, ',', '.') }} pesanan belum dibayar</b>@endif
-        @if ($jumlahBelumBayar > 0 && $jumlahBatal > 0) dan @endif
-        @if ($jumlahBatal > 0) <b>{{ number_format($jumlahBatal, 0, ',', '.') }} pesanan batal/kedaluwarsa</b>@endif
-        .<br>
+        @php
+            $dikecualikan = [];
+            if ($jumlahBelumBayar > 0) {
+                $dikecualikan[] = '<b>'.number_format($jumlahBelumBayar, 0, ',', '.').' pesanan belum dibayar</b>';
+            }
+            if ($jumlahKadaluarsa > 0) {
+                $dikecualikan[] = '<b>'.number_format($jumlahKadaluarsa, 0, ',', '.').' pesanan kadaluarsa</b>';
+            }
+            if ($jumlahBatal > 0) {
+                $dikecualikan[] = '<b>'.number_format($jumlahBatal, 0, ',', '.').' pesanan dibatalkan</b>';
+            }
+        @endphp
+        {!! implode(' dan ', $dikecualikan) !!}.<br>
     @endif
     • Nilai adalah harga yang dibayar pembeli, <b>termasuk</b> biaya layanan. Angka pendapatan bersih ada di Laporan Keuangan.<br>
     • Data kontak berasal dari isian pembeli saat memesan. Gunakan hanya untuk keperluan event ini.
