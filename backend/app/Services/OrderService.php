@@ -622,7 +622,7 @@ class OrderService
      */
     public function maxAddonQuantityForOrder(Order $induk, TicketType $addon): int
     {
-        if (! $induk->isPaid() || $induk->isAddon() || ! $addon->is_addon
+        if (! $induk->isPaid() || (float) $induk->total_harga <= 0 || $induk->isAddon() || ! $addon->is_addon
             || (int) $induk->event_id !== (int) $addon->event_id
             || $addon->status !== 'aktif'
             || ! $addon->addon_for_ticket_type_id) {

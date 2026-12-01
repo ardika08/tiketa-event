@@ -41,7 +41,7 @@ class AddonOrderController extends Controller
 
         if (! $induk) {
             throw ValidationException::withMessages([
-                'kode_order' => 'Kode pesanan tidak ditemukan atau belum lunas.',
+                'kode_order' => 'Kode pesanan tidak memenuhi syarat addon: harus lunas dan memiliki total lebih dari Rp 0.',
             ]);
         }
 
@@ -114,7 +114,7 @@ class AddonOrderController extends Controller
 
         if (! $induk) {
             throw ValidationException::withMessages([
-                'kode_order' => 'Kode pesanan tidak ditemukan atau belum lunas.',
+                'kode_order' => 'Kode pesanan tidak memenuhi syarat addon: harus lunas dan memiliki total lebih dari Rp 0.',
             ]);
         }
 
@@ -171,6 +171,7 @@ class AddonOrderController extends Controller
         $order = Order::query()
             ->whereRaw('UPPER(kode_order) = ?', [strtoupper($kode)])
             ->where('status', OrderStatus::PAID)
+            ->where('total_harga', '>', 0)
             ->with('event:id,nama_event')
             ->first();
 

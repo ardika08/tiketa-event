@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\OrderStatus;
 use App\Models\EventSession;
 use App\Models\Order;
+use App\Services\OrderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -334,6 +335,55 @@ class AddonTicketTest extends TestCase
         $this->postJson('/api/addons/validate', ['kode_order' => 'NTX-TIDAKADA'])
             ->assertStatus(422)
             ->assertJsonValidationErrors('kode_order');
+    }
+
+    public function test_zero_total_paid_parent_order_cannot_purchase_addon(): void
+    {
+        Queue::fake();
+        [, $organizer] = $this->createPartner();
+        $event = $this->createEvent($organizer);
+        $tiketUtamaGratis = $this->createTicketType($event, [
+            'nama_tiket' => 'Tiket Gratis',
+            'harga' => 0,
+            'kuota' => 10,
+            'sisa_kuota' => 10,
+        ]);
+        $tiketAddon = $this->createTicketType($event, [
+            'nama_tiket' => 'Addon Peserta',
+            'harga' => 150000,
+            'kuota' => 10,
+            'sisa_kuota' => 10,
+            'is_addon' => true,
+            'addon_for_ticket_type_id' => $tiketUtamaGratis->id,
+        ]);
+
+        $kodeGratis = $this->postJson('/api/orders', [
+            'event_id' => $event->id,
+            'nama' => 'Budi',
+            'email' => 'budi@mail.com',
+            'whatsapp' => '08123456789',
+            'items' => [['ticket_type_id' => $tiketUtamaGratis->id, 'jumlah' => 1]],
+        ])->assertCreated()->json('data.kode_order');
+        $orderGratis = Order::where('kode_order', $kodeGratis)->firstOrFail();
+
+        $this->assertSame(OrderStatus::PAID, $orderGratis->status);
+        $this->assertSame(0.0, (float) $orderGratis->total_harga);
+        $this->assertSame(0, app(OrderService::class)->maxAddonQuantityForOrder($orderGratis, $tiketAddon));
+
+        $this->postJson('/api/addons', [
+            'kode_order' => $kodeGratis,
+            'ticket_type_id' => $tiketAddon->id,
+            'jumlah' => 1,
+            'nama' => 'Budi',
+            'ticket_holders' => ['Dewi'],
+        ])->assertStatus(422)->assertJsonValidationErrors('kode_order');
+
+        $this->postJson('/api/addons/validate', ['kode_order' => $kodeGratis])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('kode_order');
+
+        $this->assertSame(0, $orderGratis->addonOrders()->count());
+        $this->assertSame(10, $tiketAddon->fresh()->sisa_kuota);
     }
 
     private function generateTicketsForOrder(Order $order): void
