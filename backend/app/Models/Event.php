@@ -77,6 +77,11 @@ class Event extends Model
         return $this->hasMany(TicketType::class);
     }
 
+    public function addonTypes(): HasMany
+    {
+        return $this->hasMany(TicketType::class)->where('is_addon', true);
+    }
+
     public function orders(): HasMany
     {
         return $this->hasMany(Order::class);

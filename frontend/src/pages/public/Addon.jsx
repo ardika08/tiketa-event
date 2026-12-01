@@ -4,6 +4,7 @@ import { UserPlus, KeyRound, CheckCircle2, Loader2, Ticket, Info, ArrowLeft } fr
 import { Button, Card, Field, Input, Badge, PageHeader } from '../../components/ui'
 import { publicApi } from '../../lib/api'
 import { formatRupiah } from '../../lib/utils'
+import { isHostedProvider, paymentProviderLabel } from '../../lib/paymentProvider'
 
 /**
  * Beli tiket addon untuk rombongan.
@@ -21,6 +22,10 @@ export default function Addon() {
   const [induk, setInduk] = useState(null)
   const [pilihan, setPilihan] = useState(null)
   const [nama, setNama] = useState('')
+  const [jumlah, setJumlah] = useState(1)
+  const [pendingOrder, setPendingOrder] = useState(null)
+  const [payError, setPayError] = useState('')
+  const [payLoading, setPayLoading] = useState(false)
   const [error, setError] = useState('')
   const [cekLoading, setCekLoading] = useState(false)
   const [beliLoading, setBeliLoading] = useState(false)
@@ -38,8 +43,8 @@ export default function Addon() {
     try {
       const res = await publicApi.validateAddonCode({ kode_order: nilai })
       setInduk(res.data)
-      // Pilih addon pertama yang masih ada kuotanya.
-      setPilihan(res.data.addons.find((a) => !a.habis)?.id ?? res.data.addons[0]?.id ?? null)
+      setPilihan(res.data.addons[0]?.id ?? null)
+      setJumlah(1)
     } catch (err) {
       setInduk(null)
       setError(err?.errors?.kode_order?.[0] || err?.message || 'Kode pesanan tidak valid.')
@@ -64,9 +69,11 @@ export default function Addon() {
       const res = await publicApi.createAddon({
         kode_order: induk.kode_order,
         ticket_type_id: pilihan,
+        jumlah,
         nama: nama.trim(),
       })
-      setSelesai(res.data)
+      if (res.data.status === 'lunas') setSelesai(res.data)
+      else setPendingOrder(res.data)
     } catch (err) {
       setError(err?.errors?.jumlah?.[0] || err?.errors?.ticket_type_id?.[0] || err?.message || 'Gagal membuat pesanan addon.')
     } finally {
@@ -74,9 +81,59 @@ export default function Addon() {
     }
   }
 
-  const addonTerpilih = induk?.addons?.find((a) => a.id === pilihan)
+  const bayarAddon = async () => {
+    if (!pendingOrder) return
+    setPayError('')
+    const provider = pendingOrder.payment_provider
+    if (isHostedProvider(provider)) {
+      if (!pendingOrder.payment_url) {
+        setPayError(`Link pembayaran ${paymentProviderLabel(provider) || 'provider'} belum tersedia. Coba beberapa saat lagi.`)
+        return
+      }
+      window.location.href = pendingOrder.payment_url
+      return
+    }
 
-  // ── Selesai: tiket addon sudah terbit ─────────────────────────────────
+    setPayLoading(true)
+    try {
+      const res = await publicApi.payFake(pendingOrder.kode_order)
+      setSelesai(res.order)
+      setPendingOrder(null)
+    } catch (err) {
+      setPayError(err?.message || 'Pembayaran belum berhasil. Coba lagi.')
+    } finally {
+      setPayLoading(false)
+    }
+  }
+
+  const addonTerpilih = induk?.addons?.find((a) => Number(a.id) === Number(pilihan))
+
+  // ── Pesanan dibuat, menunggu pembayaran melalui gateway ──────────────
+  if (pendingOrder) {
+    const providerLabel = paymentProviderLabel(pendingOrder.payment_provider)
+    return (
+      <div className="container-page max-w-lg py-16">
+        <Card className="p-6">
+          <h1 className="text-lg font-bold text-slate-900">Pesanan addon menunggu pembayaran</h1>
+          <p className="mt-1 text-sm text-slate-500">Tiket dan QR baru terbit setelah pembayaran dikonfirmasi.</p>
+          <div className="mt-4 rounded-xl bg-slate-50 p-3 text-sm">
+            <p className="text-xs uppercase tracking-wide text-slate-400">Kode pesanan addon</p>
+            <p className="font-mono text-base font-bold text-slate-900">{pendingOrder.kode_order}</p>
+            <p className="mt-2 text-xs uppercase tracking-wide text-slate-400">Total bayar</p>
+            <p className="font-bold text-slate-900">{formatRupiah(pendingOrder.total_harga)}</p>
+            {pendingOrder.batas_bayar && <p className="mt-1 text-xs text-slate-500">Batas pembayaran: {new Date(pendingOrder.batas_bayar).toLocaleString('id-ID')}</p>}
+          </div>
+          {payError && <p className="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{payError}</p>}
+          <Button className="mt-5 w-full" size="lg" onClick={bayarAddon} disabled={payLoading}>
+            {payLoading ? <Loader2 size={17} className="animate-spin" /> : <Ticket size={17} />}
+            {payLoading ? 'Memproses…' : providerLabel ? `Bayar via ${providerLabel}` : 'Lanjutkan pembayaran'}
+          </Button>
+        </Card>
+      </div>
+    )
+  }
+
+  // ── Selesai: pembayaran addon telah dikonfirmasi ──────────────────────
   if (selesai) {
     return (
       <div className="container-page max-w-lg py-16">
@@ -84,7 +141,7 @@ export default function Addon() {
           <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-emerald-100 text-emerald-600">
             <CheckCircle2 size={30} />
           </div>
-          <h1 className="mt-4 text-lg font-bold text-slate-900">Tiket addon berhasil dibuat</h1>
+          <h1 className="mt-4 text-lg font-bold text-slate-900">Pembayaran addon berhasil</h1>
           <p className="mt-1 text-sm text-slate-500">
             E-tiket dikirim ke email yang sama dengan pesanan sebelumnya.
           </p>
@@ -92,7 +149,7 @@ export default function Addon() {
             <p className="text-xs uppercase tracking-wide text-slate-400">Kode pesanan addon</p>
             <p className="font-mono text-base font-bold text-slate-900">{selesai.kode_order}</p>
             <p className="mt-2 text-xs uppercase tracking-wide text-slate-400">Pemegang tiket</p>
-            <p className="font-semibold text-slate-800">{selesai.nama_pembeli}</p>
+            <p className="font-semibold text-slate-800">{selesai.buyer?.nama || selesai.nama_pembeli || nama}</p>
             <p className="mt-2 text-xs uppercase tracking-wide text-slate-400">Total</p>
             <p className="font-bold text-slate-900">{formatRupiah(selesai.total_harga)}</p>
           </div>
@@ -185,22 +242,21 @@ export default function Addon() {
                     <label
                       key={a.id}
                       className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-3 transition ${
-                        pilihan === a.id ? 'border-brand-500 bg-brand-50' : 'border-slate-200 hover:border-slate-300'
-                      } ${a.habis ? 'cursor-not-allowed opacity-50' : ''}`}
+                        Number(pilihan) === Number(a.id) ? 'border-brand-500 bg-brand-50' : 'border-slate-200 hover:border-slate-300'
+                      }`}
                     >
                       <span className="flex items-center gap-2.5">
                         <input
                           type="radio"
                           name="addon"
                           className="h-4 w-4"
-                          checked={pilihan === a.id}
-                          disabled={a.habis}
-                          onChange={() => setPilihan(a.id)}
+                          checked={Number(pilihan) === Number(a.id)}
+                          onChange={() => { setPilihan(a.id); setJumlah(1) }}
                         />
                         <span>
                           <span className="block text-sm font-semibold text-slate-800">{a.nama_tiket}</span>
                           <span className="text-xs text-slate-500">
-                            {a.habis ? 'Kuota habis' : `Sisa ${a.sisa_kuota.toLocaleString('id-ID')} tiket`}
+                            Untuk {a.main_ticket_name} · maks. {a.jumlah_maks} · sisa kuota {a.sisa_kuota.toLocaleString('id-ID')}
                           </span>
                         </span>
                       </span>
@@ -209,6 +265,16 @@ export default function Addon() {
                   ))}
                 </div>
               </div>
+
+              <Field label="Jumlah addon">
+                <Input
+                  type="number"
+                  min="1"
+                  max={addonTerpilih?.jumlah_maks || 1}
+                  value={jumlah}
+                  onChange={(e) => setJumlah(Math.max(1, Math.min(Number(addonTerpilih?.jumlah_maks) || 1, Number(e.target.value) || 1)))}
+                />
+              </Field>
 
               <Field label="Nama Pemegang Tiket Addon" error={error}>
                 <Input
@@ -221,13 +287,13 @@ export default function Addon() {
               {addonTerpilih && (
                 <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-sm">
                   <span className="text-slate-600">Total bayar</span>
-                  <span className="font-bold text-slate-900">{formatRupiah(addonTerpilih.harga)}</span>
+                  <span className="font-bold text-slate-900">{formatRupiah(addonTerpilih.harga * jumlah)}</span>
                 </div>
               )}
 
               <Button type="submit" size="lg" className="w-full" disabled={beliLoading || !pilihan}>
                 {beliLoading ? <Loader2 size={17} className="animate-spin" /> : <UserPlus size={17} />}
-                {beliLoading ? 'Memproses...' : 'Beli Tiket Addon'}
+                {beliLoading ? 'Memproses...' : 'Lanjutkan ke pembayaran'}
               </Button>
             </form>
           </Card>

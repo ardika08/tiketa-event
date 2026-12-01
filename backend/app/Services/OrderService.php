@@ -39,6 +39,17 @@ class OrderService
             throw ValidationException::withMessages(['items' => 'Pilih minimal satu tiket.']);
         }
 
+        // Gabungkan baris dengan jenis tiket sama agar batas kuota dan max_per_order
+        // tidak bisa dilewati dengan mengirim ID yang sama beberapa kali.
+        $items = collect($items)
+            ->groupBy(fn ($row) => (int) $row['ticket_type_id'])
+            ->map(fn ($rows, $ticketTypeId) => [
+                'ticket_type_id' => (int) $ticketTypeId,
+                'jumlah' => (int) $rows->sum(fn ($row) => (int) $row['jumlah']),
+            ])
+            ->values()
+            ->all();
+
         return DB::transaction(function () use ($event, $buyer, $items, $voucherCode) {
             $jumlahTiket = 0;
             $subtotal = 0;
@@ -62,15 +73,6 @@ class OrderService
                     ]);
                 }
 
-                // Addon TIDAK boleh dibeli lewat checkout biasa: harganya murah
-                // karena hanya untuk pelengkap rombongan. Jalurnya harus lewat
-                // alur addon yang memvalidasi kode pesanan induk.
-                if ($ticketType->is_addon) {
-                    throw ValidationException::withMessages([
-                        'items' => "Tiket {$ticketType->nama_tiket} adalah tiket addon. Beli lewat halaman Beli Addon dengan kode pesanan sebelumnya.",
-                    ]);
-                }
-
                 $jumlah = (int) $row['jumlah'];
 
                 if ($jumlah < 1) {
@@ -86,6 +88,45 @@ class OrderService
                 $subtotal += (float) $ticketType->harga * $jumlah;
                 $jumlahTiket += $jumlah;
                 $resolved[] = [$ticketType, $jumlah];
+            }
+
+            $quantitiesByType = collect($resolved)->mapWithKeys(
+                fn (array $row) => [(int) $row[0]->id => (int) $row[1]],
+            );
+            $primaryRows = collect($resolved)->filter(fn (array $row) => ! $row[0]->is_addon);
+
+            if ($primaryRows->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'items' => 'Addon hanya bisa dibeli bersama tiket utama yang menjadi pasangannya.',
+                ]);
+            }
+
+            foreach (collect($resolved)->filter(fn (array $row) => $row[0]->is_addon) as [$addon, $jumlahAddon]) {
+                $parent = $addon->addon_for_ticket_type_id
+                    ? TicketType::query()
+                        ->where('event_id', $event->id)
+                        ->where('is_addon', false)
+                        ->where('status', 'aktif')
+                        ->find($addon->addon_for_ticket_type_id)
+                    : null;
+
+                if (! $parent) {
+                    throw ValidationException::withMessages([
+                        'items' => "Addon {$addon->nama_tiket} belum memiliki pasangan tiket utama yang aktif.",
+                    ]);
+                }
+
+                $jumlahUtama = (int) ($quantitiesByType[$parent->id] ?? 0);
+                if ($jumlahUtama < 1) {
+                    throw ValidationException::withMessages([
+                        'items' => "Pilih tiket utama {$parent->nama_tiket} untuk membeli addon {$addon->nama_tiket}.",
+                    ]);
+                }
+                if ($jumlahAddon > $jumlahUtama) {
+                    throw ValidationException::withMessages([
+                        'items' => "Jumlah addon {$addon->nama_tiket} tidak boleh melebihi jumlah tiket {$parent->nama_tiket}.",
+                    ]);
+                }
             }
 
             $voucher = null;
@@ -548,38 +589,84 @@ class OrderService
     }
 
     /**
-     * Buat pesanan addon yang tertaut ke pesanan induk.
-     *
-     * Berbeda dari create():
-     *  - Addon dibeli setelah tiket utama, jadi WAJIB ada pesanan induk lunas.
-     *  - Addon langsung lunas dan tiket+QR dibuat saat itu juga (alurnya mirip
-     *    penjualan manual: pembeli datang lagi untuk melengkapi rombongan).
-     *  - jenis tiket addon dipaksa `is_addon`, jadi tidak bisa dipakai untuk
-     *    membeli tiket utama dengan harga murah lewat jalur ini.
+     * Jumlah addon yang masih boleh dibeli untuk satu pesanan utama.
+     * Batas mengikuti tiket utama yang masih berlaku, max_per_order addon,
+     * serta addon serupa yang sudah dibeli pada checkout atau order addon lain.
+     */
+    public function maxAddonQuantityForOrder(Order $induk, TicketType $addon): int
+    {
+        if (! $induk->isPaid() || $induk->isAddon() || ! $addon->is_addon
+            || (int) $induk->event_id !== (int) $addon->event_id
+            || $addon->status !== 'aktif'
+            || ! $addon->addon_for_ticket_type_id) {
+            return 0;
+        }
+
+        $parent = TicketType::query()
+            ->where('event_id', $induk->event_id)
+            ->where('is_addon', false)
+            ->where('status', 'aktif')
+            ->find($addon->addon_for_ticket_type_id);
+
+        if (! $parent) {
+            return 0;
+        }
+
+        $eligibleMainTickets = $induk->tickets()
+            ->where('ticket_type_id', $parent->id)
+            ->whereHas('passes', fn ($passes) => $passes->whereNull('cancelled_at'))
+            ->count();
+
+        if ($eligibleMainTickets < 1) {
+            return 0;
+        }
+
+        $usedInMainOrder = (int) $induk->items()
+            ->where('ticket_type_id', $addon->id)
+            ->sum('jumlah');
+
+        $usedInAddonOrders = (int) $induk->addonOrders()
+            ->whereIn('status', [OrderStatus::PENDING->value, OrderStatus::PAID->value])
+            ->with(['items' => fn ($items) => $items->where('ticket_type_id', $addon->id)])
+            ->get()
+            ->sum(fn (Order $child) => $child->items->sum('jumlah'));
+
+        $remainingPerMainTicket = max(0, $eligibleMainTickets - $usedInMainOrder - $usedInAddonOrders);
+        $maxPerOrder = $addon->max_per_order === null
+            ? $eligibleMainTickets
+            : max(0, (int) $addon->max_per_order);
+
+        return min($remainingPerMainTicket, $maxPerOrder);
+    }
+
+    /**
+     * Buat order addon terpisah dengan status pending. Pembayaran wajib melalui
+     * PaymentManager; tiket hanya diterbitkan setelah markPaid dari callback.
+     * Reservasi kuota dilepas jika pembayaran gagal/kedaluwarsa.
      *
      * @param  array{nama:string, email:?string, whatsapp:?string}  $buyer
      */
     public function createAddon(Order $induk, TicketType $addon, array $buyer, int $jumlah = 1): Order
     {
-        if (! $addon->is_addon) {
-            throw ValidationException::withMessages([
-                'ticket_type_id' => 'Tiket ini bukan tiket addon.',
-            ]);
-        }
-
-        if ($addon->status !== 'aktif') {
-            throw ValidationException::withMessages([
-                'ticket_type_id' => "Tiket {$addon->nama_tiket} sudah tidak dijual.",
-            ]);
-        }
-
         if ($jumlah < 1) {
             throw ValidationException::withMessages(['jumlah' => 'Jumlah addon tidak valid.']);
         }
 
-        $order = DB::transaction(function () use ($induk, $addon, $buyer, $jumlah) {
-            /** @var TicketType $addon */
-            $addon = TicketType::whereKey($addon->id)->lockForUpdate()->firstOrFail();
+        return DB::transaction(function () use ($induk, $addon, $buyer, $jumlah) {
+            $induk = Order::query()->whereKey($induk->id)->lockForUpdate()->firstOrFail();
+            $addon = TicketType::query()->whereKey($addon->id)->lockForUpdate()->firstOrFail();
+            if ($addon->addon_for_ticket_type_id) {
+                TicketType::query()->whereKey($addon->addon_for_ticket_type_id)->lockForUpdate()->first();
+            }
+
+            $maksimum = $this->maxAddonQuantityForOrder($induk, $addon);
+            if ($maksimum < 1 || $jumlah > $maksimum) {
+                throw ValidationException::withMessages([
+                    'jumlah' => $maksimum < 1
+                        ? 'Addon tidak tersedia untuk tiket utama pada pesanan ini.'
+                        : "Jumlah addon melebihi batas yang masih tersedia ({$maksimum}).",
+                ]);
+            }
 
             if (! $addon->hasStock($jumlah)) {
                 throw ValidationException::withMessages([
@@ -588,7 +675,6 @@ class OrderService
             }
 
             $total = (float) $addon->harga * $jumlah;
-
             $order = Order::create([
                 'event_id' => $induk->event_id,
                 'addon_dari_order_id' => $induk->id,
@@ -599,8 +685,8 @@ class OrderService
                 'diskon' => 0,
                 'total_harga' => $total,
                 'biaya_layanan' => (float) config('nontix.service_fee') * $jumlah,
-                'status' => OrderStatus::PAID,
-                'paid_at' => now(),
+                'status' => OrderStatus::PENDING,
+                'batas_bayar' => now()->addMinutes((int) config('nontix.order_expiry_minutes')),
                 'sumber' => Order::SUMBER_ONLINE,
             ]);
 
@@ -613,29 +699,10 @@ class OrderService
 
             $addon->decrement('sisa_kuota', $jumlah);
             $addon->refresh();
-
-            StockLedger::record($addon, -$jumlah, StockLedger::SALE, $order->kode_order);
-
-            $order->payments()->create([
-                'jumlah' => $total,
-                'status' => PaymentStatus::SUCCESS,
-                'paid_at' => now(),
-                'metode' => 'addon',
-                'provider' => 'addon',
-                'payload' => [
-                    'sumber' => 'addon',
-                    'order_induk' => $induk->kode_order,
-                ],
-            ]);
-
-            $this->generateTickets($order);
+            StockLedger::record($addon, -$jumlah, StockLedger::RESERVE, $order->kode_order);
 
             return $order->fresh($this->relations());
-        });
-
-        SendOrderPaidEmail::dispatch($order->id, EmailLog::JENIS_MANUAL_ORDER);
-
-        return $order;
+        }, 3);
     }
 
     public function relations(): array

@@ -3,12 +3,11 @@
 namespace Tests\Feature;
 
 use App\Enums\OrderStatus;
-use App\Enums\VoucherStatus;
-use App\Enums\VoucherType;
+use App\Models\EventSession;
 use App\Models\Order;
-use App\Models\Voucher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\Concerns\InteractsWithNontix;
 use Tests\TestCase;
@@ -36,7 +35,38 @@ class AddonTicketTest extends TestCase
         ])->assertCreated()->json('data.kode_order');
 
         $this->getJson("/api/payments/{$kode}/fake")->assertOk();
+
         return Order::where('kode_order', $kode)->firstOrFail();
+    }
+
+    public function test_partner_can_attach_an_addon_to_one_primary_ticket_type(): void
+    {
+        [$user, $organizer] = $this->createPartner();
+        $event = $this->createEvent($organizer);
+        $ticket = $this->createTicketType($event, ['nama_tiket' => 'Reguler']);
+        $session = EventSession::create([
+            'event_id' => $event->id,
+            'label' => 'Day 1',
+            'nama_session' => 'Hari Pertama',
+            'tanggal_mulai' => now()->addDays(3),
+            'urutan' => 1,
+            'status' => 'aktif',
+        ]);
+        $ticket->sessions()->attach($session->id);
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/partner/ticket-types', [
+            'event_id' => $event->id,
+            'nama_tiket' => 'Addon Pasangan',
+            'harga' => 150000,
+            'kuota' => 20,
+            'max_per_order' => 2,
+            'is_addon' => true,
+            'addon_for_ticket_type_id' => $ticket->id,
+            'session_ids' => [$session->id],
+        ])->assertCreated()
+            ->assertJsonPath('data.is_addon', true)
+            ->assertJsonPath('data.addon_for_ticket_type_id', $ticket->id);
     }
 
     /**
@@ -54,6 +84,7 @@ class AddonTicketTest extends TestCase
             'kuota' => 50,
             'sisa_kuota' => 50,
             'is_addon' => true,
+            'addon_for_ticket_type_id' => $tiketUtama->id,
             'sembunyi' => true,
         ]);
 
@@ -126,50 +157,59 @@ class AddonTicketTest extends TestCase
     }
 
     /**
-     * Pengaman: addon TIDAK boleh dibeli lewat checkout biasa. Tanpa ini,
-     * siapa pun bisa membeli tiket Rp150rb tanpa pernah punya tiket utama —
-     * persis celah yang ingin ditutup fitur addon.
+     * Addon boleh dicheckout bersama tiket utama pasangannya, tetapi tidak
+     * boleh dibeli sendiri atau ditempelkan ke jenis tiket yang berbeda.
      */
-    public function test_addon_cannot_be_bought_through_regular_checkout(): void
+    public function test_addon_can_be_bought_in_checkout_only_with_its_matching_primary_ticket(): void
     {
         Queue::fake();
-        [$user, $organizer] = $this->createPartner();
+        [, $organizer] = $this->createPartner();
         $event = $this->createEvent($organizer);
         $tiketUtama = $this->createTicketType($event, ['harga' => 500000, 'kuota' => 100, 'sisa_kuota' => 100]);
+        $tiketUtamaLain = $this->createTicketType($event, ['nama_tiket' => 'VIP', 'harga' => 900000]);
         $tiketAddon = $this->createTicketType($event, [
             'nama_tiket' => 'Addon Pasangan',
             'harga' => 150000,
             'kuota' => 50,
             'sisa_kuota' => 50,
             'is_addon' => true,
+            'addon_for_ticket_type_id' => $tiketUtama->id,
         ]);
 
-        // 1. Checkout yang hanya berisi addon -> ditolak.
-        $this->postJson('/api/orders', [
-            'event_id' => $event->id,
-            'nama' => 'Orang Iseng',
-            'email' => 'iseng@mail.com',
-            'whatsapp' => '0812',
+        $buyer = ['event_id' => $event->id, 'nama' => 'Sinta', 'email' => 'sinta@mail.com', 'whatsapp' => '08123456789'];
+
+        $this->postJson('/api/orders', $buyer + [
             'items' => [['ticket_type_id' => $tiketAddon->id, 'jumlah' => 1]],
         ])->assertStatus(422)->assertJsonValidationErrors('items');
 
-        // 2. Addon dicampur tiket utama di checkout biasa -> juga ditolak.
-        $this->postJson('/api/orders', [
-            'event_id' => $event->id,
-            'nama' => 'Orang Iseng',
-            'email' => 'iseng@mail.com',
-            'whatsapp' => '0812',
+        $this->postJson('/api/orders', $buyer + [
             'items' => [
-                ['ticket_type_id' => $tiketUtama->id, 'jumlah' => 1],
+                ['ticket_type_id' => $tiketUtamaLain->id, 'jumlah' => 1],
                 ['ticket_type_id' => $tiketAddon->id, 'jumlah' => 1],
             ],
         ])->assertStatus(422)->assertJsonValidationErrors('items');
 
-        // 3. Addon tidak muncul di daftar tiket publik event.
-        $publik = $this->getJson("/api/events/{$event->slug}")->assertOk();
-        $ids = collect($publik->json('data.tiket'))->pluck('id');
-        $this->assertTrue($ids->contains($tiketUtama->id), 'tiket utama tetap tampil');
-        $this->assertFalse($ids->contains($tiketAddon->id), 'addon tidak boleh tampil di publik');
+        $this->postJson('/api/orders', $buyer + [
+            'items' => [
+                ['ticket_type_id' => $tiketUtama->id, 'jumlah' => 1],
+                ['ticket_type_id' => $tiketAddon->id, 'jumlah' => 2],
+            ],
+        ])->assertStatus(422)->assertJsonValidationErrors('items');
+
+        $checkout = $this->postJson('/api/orders', $buyer + [
+            'items' => [
+                ['ticket_type_id' => $tiketUtama->id, 'jumlah' => 1],
+                ['ticket_type_id' => $tiketAddon->id, 'jumlah' => 1],
+            ],
+        ])->assertCreated()
+            ->assertJsonPath('data.status', OrderStatus::PENDING->value)
+            ->assertJsonPath('data.subtotal', 650000);
+
+        $this->assertCount(2, $checkout->json('data.items'));
+        $public = $this->getJson("/api/events/{$event->slug}")->assertOk();
+        $this->assertFalse(collect($public->json('data.tiket'))->pluck('id')->contains($tiketAddon->id));
+        $this->assertSame($tiketAddon->id, $public->json('data.addons.0.id'));
+        $this->assertSame($tiketUtama->id, $public->json('data.addons.0.addon_for_ticket_type_id'));
     }
 
     /**
@@ -182,17 +222,25 @@ class AddonTicketTest extends TestCase
         [$user, $organizer] = $this->createPartner();
         $event = $this->createEvent($organizer);
         $tiketUtama = $this->createTicketType($event, ['harga' => 500000, 'kuota' => 100, 'sisa_kuota' => 100]);
-        $this->createTicketType($event, [
+        $tiketAddon = $this->createTicketType($event, [
             'nama_tiket' => 'Addon Pasangan',
             'harga' => 150000,
             'kuota' => 20,
             'sisa_kuota' => 20,
+            'max_per_order' => 2,
             'is_addon' => true,
+            'addon_for_ticket_type_id' => $tiketUtama->id,
         ]);
 
         $induk = $this->makePaidOrder($event, $tiketUtama, 1);
 
-        // 1. Validasi kode induk → daftar addon tersedia.
+        $otherTicket = $this->createTicketType($event, ['nama_tiket' => 'VIP']);
+        $otherOrder = $this->makePaidOrder($event, $otherTicket, 1);
+        $this->postJson('/api/addons/validate', ['kode_order' => $otherOrder->kode_order])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('kode_order');
+
+        // 1. Validasi kode induk → addon hanya muncul jika tiket pasangan ada di order.
         $val = $this->postJson('/api/addons/validate', ['kode_order' => strtolower($induk->kode_order)])
             ->assertOk();
 
@@ -204,24 +252,35 @@ class AddonTicketTest extends TestCase
         $addonId = $val->json('data.addons.0.id');
         $this->assertSame(150000, $val->json('data.addons.0.harga'));
 
-        // 2. Beli addon → pesanan baru tertaut ke induk.
+        $this->postJson('/api/addons', [
+            'kode_order' => $induk->kode_order,
+            'ticket_type_id' => $addonId,
+            'jumlah' => 2,
+            'nama' => 'Suami Sinta',
+        ])->assertStatus(422)->assertJsonValidationErrors('jumlah');
+
+        // 2. Beli addon → pesanan baru tertaut ke induk, tetapi masih pending.
         $beli = $this->postJson('/api/addons', [
             'kode_order' => $induk->kode_order,
             'ticket_type_id' => $addonId,
+            'jumlah' => 1,
             'nama' => 'Suami Sinta',
-        ])->assertCreated();
+        ])->assertCreated()
+            ->assertJsonPath('data.status', OrderStatus::PENDING->value);
 
         $orderAddon = Order::where('kode_order', $beli->json('data.kode_order'))->firstOrFail();
         $this->assertSame($induk->id, $orderAddon->addon_dari_order_id);
         $this->assertSame(150000.0, (float) $orderAddon->total_harga);
-        // Addon langsung lunas + tiket terbit, karena pembeli sudah bayar.
-        $this->assertSame(OrderStatus::PAID, $orderAddon->status);
-        $this->assertSame(1, $orderAddon->tickets()->count());
-        // Email addon mengikuti induk supaya e-tiket masuk kotak masuk yang sama.
+        $this->assertSame(0, $orderAddon->tickets()->count(), 'tiket tidak terbit sebelum pembayaran dikonfirmasi');
+        $this->assertNotEmpty($beli->json('data.payment_provider'));
         $this->assertSame('sinta@mail.com', $orderAddon->email);
 
-        // Kuota addon berkurang.
-        $this->assertSame(19, $addonId ? \App\Models\TicketType::find($addonId)->sisa_kuota : 0);
+        // Pembayaran simulasi mengikuti endpoint fake yang sama dengan checkout umum.
+        $this->getJson("/api/payments/{$orderAddon->kode_order}/fake")->assertOk();
+        $orderAddon->refresh();
+        $this->assertSame(OrderStatus::PAID, $orderAddon->status);
+        $this->assertSame(1, $orderAddon->tickets()->count());
+        $this->assertSame(19, $tiketAddon->fresh()->sisa_kuota);
     }
 
     /**
@@ -232,12 +291,14 @@ class AddonTicketTest extends TestCase
         [$user, $organizer] = $this->createPartner();
         $event = $this->createEvent($organizer);
         $tiketUtama = $this->createTicketType($event, ['harga' => 500000, 'kuota' => 100, 'sisa_kuota' => 100]);
-        $this->createTicketType($event, [
+        $tiketAddon = $this->createTicketType($event, [
             'nama_tiket' => 'Addon Pasangan',
             'harga' => 150000,
             'kuota' => 20,
             'sisa_kuota' => 20,
+            'max_per_order' => 2,
             'is_addon' => true,
+            'addon_for_ticket_type_id' => $tiketUtama->id,
         ]);
 
         // Pesanan pending (belum dibayar) tidak boleh jadi induk addon.
@@ -265,7 +326,7 @@ class AddonTicketTest extends TestCase
             for ($i = 0; $i < $item->jumlah; $i++) {
                 $order->tickets()->create([
                     'ticket_type_id' => $item->ticket_type_id,
-                    'kode_tiket' => 'TKT-'.strtoupper(\Illuminate\Support\Str::random(8)),
+                    'kode_tiket' => 'TKT-'.strtoupper(Str::random(8)),
                     'status_kehadiran' => 'belum_hadir',
                 ]);
             }

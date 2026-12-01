@@ -134,7 +134,11 @@ function EventFormEditor({ id }) {
   useEffect(() => {
     if (!existing) return
     setForm({ ...existing })
-    setTiket((existing.tiket || []).map((t) => ({ ...t, _key: t.id })))
+    setTiket((existing.tiket || []).map((t) => ({
+      ...t,
+      _key: t.id,
+      addon_for_ticket_type_key: t.addon_for_ticket_type_id ? String(t.addon_for_ticket_type_id) : '',
+    })))
     setSessions((existing.sessions || []).map((s) => ({ ...s, _key: s.id })))
     setEventSessions(existing.sessions || [])
     setOriginalTicketIds((existing.tiket || []).map((t) => t.id))
@@ -194,6 +198,13 @@ function EventFormEditor({ id }) {
       return
     }
 
+    const unpairedAddon = tiketFinal.find((t) => t.is_addon && !tiketFinal.some((parent) => !parent.is_addon && String(parent._key) === String(t.addon_for_ticket_type_key)))
+    if (unpairedAddon) {
+      setTab('tiket')
+      window.alert(`Pilih tiket utama pasangan untuk addon “${unpairedAddon.nama_tiket}”.`)
+      return
+    }
+
     savingRef.current = true
     setSaving(true)
     try {
@@ -235,9 +246,11 @@ function EventFormEditor({ id }) {
         await partnerApi.updateEvent(eventId, eventPayload)
       }
 
+      // Addon disimpan setelah semua tiket utama agar tiket utama baru sudah punya ID.
+      const ticketsToSave = [...tiketFinal].sort((a, b) => Number(!!a.is_addon) - Number(!!b.is_addon))
       const keptIds = []
       const ticketIdByKey = new Map()
-      for (const t of tiketFinal) {
+      for (const t of ticketsToSave) {
         if (!t.nama_tiket) continue
         const ticketPayload = {
           event_id: eventId,
@@ -249,6 +262,9 @@ function EventFormEditor({ id }) {
           jam_masuk_selesai: t.jam_masuk_selesai || null,
           gambar_url: t.gambar_url || null,
           is_addon: !!t.is_addon,
+          addon_for_ticket_type_id: t.is_addon
+            ? ticketIdByKey.get(String(t.addon_for_ticket_type_key)) ?? Number(t.addon_for_ticket_type_key)
+            : null,
           session_ids: ticketSessionIds(t),
         }
         if (t.id) {
@@ -604,6 +620,7 @@ function EventFormEditor({ id }) {
                   jam_masuk_selesai: '',
                   gambar_url: '',
                   is_addon: false,
+                  addon_for_ticket_type_key: '',
                   session_ids: [],
                 }
                 setTiket((l) => [...l, baru])
@@ -809,17 +826,35 @@ function EventFormEditor({ id }) {
                 type="checkbox"
                 className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300"
                 checked={!!draft.is_addon}
-                onChange={(e) => ubahDraft('is_addon', e.target.checked)}
+                onChange={(e) => {
+                  ubahDraft('is_addon', e.target.checked)
+                  if (!e.target.checked) ubahDraft('addon_for_ticket_type_key', '')
+                }}
               />
               <span>
                 <span className="block text-sm font-semibold text-slate-800">Jadikan tiket addon</span>
                 <span className="mt-0.5 block text-xs text-slate-500">
-                  Addon hanya bisa dibeli orang yang <b>sudah punya tiket lunas</b> di event ini,
-                  dengan memasukkan kode pesanan sebelumnya. Cocok untuk tiket pasangan/keluarga
-                  dengan harga khusus. Addon tidak muncul di halaman event publik.
+                  Addon bisa dipilih bersama tiket utamanya saat checkout, atau dibeli kemudian dengan kode pesanan utama yang sudah lunas. Maksimal satu addon per tiket utama.
                 </span>
               </span>
             </label>
+
+            {draft.is_addon && (
+              <div>
+                <label className="label text-xs">Tiket utama pasangan</label>
+                <select
+                  className="input"
+                  value={draft.addon_for_ticket_type_key || ''}
+                  onChange={(e) => ubahDraft('addon_for_ticket_type_key', e.target.value)}
+                >
+                  <option value="">Pilih tiket utama</option>
+                  {tiket.filter((ticket) => !ticket.is_addon && String(ticket._key) !== String(draft._key)).map((ticket) => (
+                    <option key={ticket._key} value={String(ticket._key)}>{ticket.nama_tiket || 'Tiket baru'}</option>
+                  ))}
+                </select>
+                <p className="mt-1.5 text-xs text-slate-500">Addon hanya bisa dibeli jika tiket utama ini ada di pesanan yang sama atau sudah lunas. Jumlah addon maksimal mengikuti jumlah tiket utama.</p>
+              </div>
+            )}
 
             {eventSessions.length > 0 && (
               <div>

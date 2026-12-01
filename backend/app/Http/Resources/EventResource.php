@@ -52,21 +52,29 @@ class EventResource extends JsonResource
                 }
 
                 // Publik: buang yang berhenti dijual, yang disembunyikan,
-                // DAN yang ditandai addon. Addon hanya boleh dibeli lewat
-                // alur "Beli Addon" yang memvalidasi kode pesanan induk.
-                //
-                // Dua hal berbeda yang harus diperlakukan berbeda:
-                //   status nonaktif = berhenti dijual, dilarang masuk checkout
-                //   sembunyi        = masih dijual, tapi cuma lewat penjualan manual
-                //
-                // Karena itu pembelian tiket tersembunyi TIDAK diblokir di
-                // OrderService — hanya disembunyikan dari daftar pilihan publik.
+                // dan addon. Addon disajikan terpisah lewat field `addons`;
+                // backend hanya mengizinkannya bersama tiket utama pasangannya
+                // atau lewat alur addon dengan kode order yang memenuhi syarat.
+                // Status nonaktif menghentikan penjualan; sembunyi hanya menyembunyikan
+                // tiket dari daftar publik dan tidak memblokir link khusus/penjualan manual.
                 return $semua
                     ->where('status', 'aktif')
                     ->where('sembunyi', false)
                     ->where('is_addon', false)
                     ->values();
             })),
+            'addons' => $this->whenLoaded('addonTypes', function () {
+                $addons = $this->addonTypes
+                    ->where('status', 'aktif')
+                    ->whereNotNull('addon_for_ticket_type_id');
+
+                if (request()->attributes->get('checkout_tiket') === true) {
+                    $primaryIds = $this->ticketTypes->pluck('id')->all();
+                    $addons = $addons->whereIn('addon_for_ticket_type_id', $primaryIds);
+                }
+
+                return TicketTypeResource::collection($addons->values());
+            }),
             'formFields' => $this->whenLoaded('formFields', fn () => $this->formFields
                 ->where('status', 'aktif')
                 ->values()

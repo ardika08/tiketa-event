@@ -26,6 +26,7 @@ class TicketType extends Model
         'gambar_url',
         'is_bundle',
         'is_addon',
+        'addon_for_ticket_type_id',
         'status',
         // Tersembunyi dari halaman publik, tapi masih bisa dijual manual.
         'sembunyi',
@@ -69,9 +70,9 @@ class TicketType extends Model
         return [
             'harga' => 'decimal:2',
             'is_bundle' => 'boolean',
-            // Penanda addon: hanya bisa dibeli lewat alur "Beli Addon" yang
-            // memvalidasi kode pesanan induk. Cast eksplisit supaya nilai dari
-            // SQLite/MySQL tetap boolean, bukan 0/1 yang truthy di JSON.
+            // Penanda tipe addon; validasi checkout mengharuskan tiket utama
+            // pasangannya ada. Cast eksplisit supaya nilai DB boolean, bukan
+            // 0/1 yang truthy di JSON/JavaScript.
             'is_addon' => 'boolean',
             // boolean() eksplisit supaya nilai dari DB tetap true/false, bukan
             // 1/0 atau string "0" yang ternyata truthy di JavaScript.
@@ -82,6 +83,16 @@ class TicketType extends Model
     public function event(): BelongsTo
     {
         return $this->belongsTo(Event::class);
+    }
+
+    public function addonForTicketType(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'addon_for_ticket_type_id');
+    }
+
+    public function addonTypes(): HasMany
+    {
+        return $this->hasMany(self::class, 'addon_for_ticket_type_id');
     }
 
     public function sessions(): BelongsToMany

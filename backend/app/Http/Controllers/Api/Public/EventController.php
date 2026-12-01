@@ -29,7 +29,7 @@ class EventController extends Controller
         $event = Event::query()
             ->active()
             ->where('slug', $slug)
-            ->with(['organizer', 'sessions', 'ticketTypes.sessions', 'seatPlan'])
+            ->with(['organizer', 'sessions', 'ticketTypes.sessions', 'addonTypes.sessions', 'seatPlan'])
             ->firstOrFail();
 
         $event->setRelation('formFields', FormField::activeForEvent($event)->get());
@@ -70,6 +70,10 @@ class EventController extends Controller
                 ->filter(fn (FormField $field) => $field->appliesToTicket($ticket->id))->values(),
         );
         $event->setRelation('ticketTypes', collect([$ticket]));
+        $event->setRelation(
+            'addonTypes',
+            $event->addonTypes()->where('status', 'aktif')->with('sessions')->get(),
+        );
 
         return new EventResource($event);
     }

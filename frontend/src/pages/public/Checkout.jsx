@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, BadgePercent, Check, Ticket as TicketIcon, Info, Layers, FormInput } from 'lucide-react'
 import { Button, Card, Field, Input, Badge, EmptyState, Modal } from '../../components/ui'
@@ -31,7 +31,28 @@ export default function Checkout() {
   const { draft, updateDraft, createOrder, markPaid } = useOrder()
 
   const event = state?.event || draft?.event || searchParams.get('event') || null
-  const items = state?.items || draft?.items || []
+  const sourceItems = state?.items || draft?.items || []
+  const addonIds = new Set((event?.addons || []).map((addon) => Number(addon.id)))
+  const primaryItems = useMemo(
+    () => sourceItems.filter((item) => !addonIds.has(Number(item.ticketId ?? item.id))),
+    [sourceItems, event],
+  )
+  const [addonQuantities, setAddonQuantities] = useState(() => Object.fromEntries(
+    sourceItems
+      .filter((item) => addonIds.has(Number(item.ticketId ?? item.id)))
+      .map((item) => [Number(item.ticketId ?? item.id), Number(item.jumlah) || 0]),
+  ))
+  const primaryQuantityById = new Map(primaryItems.map((item) => [Number(item.ticketId ?? item.id), Number(item.jumlah) || 0]))
+  const eligibleAddons = useMemo(
+    () => (event?.addons || []).filter((addon) => primaryQuantityById.get(Number(addon.addon_for_ticket_type_id)) > 0),
+    [event, primaryItems],
+  )
+  const items = useMemo(() => [
+    ...primaryItems,
+    ...eligibleAddons
+      .map((addon) => ({ ...addon, ticketId: addon.id, jumlah: Number(addonQuantities[Number(addon.id)]) || 0 }))
+      .filter((addon) => addon.jumlah > 0),
+  ], [primaryItems, eligibleAddons, addonQuantities])
   const itemGroups = groupItemsBySession(event, items)
   const eventFields = (event?.formFields || []).filter((f) => f.status !== 'nonaktif')
   const allFields = eventFields.length
@@ -59,12 +80,21 @@ export default function Checkout() {
   const [pendingOrder, setPendingOrder] = useState(null)
   const [paying, setPaying] = useState(false)
   const [payError, setPayError] = useState(null)
+  const lastDraftCartKey = useRef(null)
 
   useEffect(() => {
     if (!event || items.length === 0) return
     updateDraft({ items, event, buyer: form, voucher })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    if (!event || primaryItems.length === 0) return
+    const cartDraftKey = JSON.stringify(items.map((item) => [Number(item.ticketId ?? item.id), Number(item.jumlah)]).sort((a, b) => a[0] - b[0]))
+    if (lastDraftCartKey.current === cartDraftKey) return
+    lastDraftCartKey.current = cartDraftKey
+    updateDraft({ items, event })
+  }, [event, items, primaryItems.length, updateDraft])
 
   const cartSubtotal = useMemo(() => items.reduce((s, it) => s + it.harga * it.jumlah, 0), [items])
 
@@ -276,6 +306,54 @@ export default function Checkout() {
               ))}
             </div>
           </Card>
+
+          {eligibleAddons.length > 0 && (
+            <Card className="p-6">
+              <h2 className="mb-1 text-lg font-bold text-slate-900">Addon untuk tiket pilihanmu</h2>
+              <p className="mb-4 text-sm text-slate-500">Addon opsional ini ikut dihitung ke pembayaran checkout. Jumlahnya maksimal sebanyak tiket utama pasangannya.</p>
+              <div className="space-y-3">
+                {eligibleAddons.map((addon) => {
+                  const parentId = Number(addon.addon_for_ticket_type_id)
+                  const parent = primaryItems.find((item) => Number(item.ticketId ?? item.id) === parentId)
+                  const parentQuantity = Number(parent?.jumlah) || 0
+                  const maxQuantity = Math.min(
+                    parentQuantity,
+                    Number(addon.max_per_order) || parentQuantity,
+                    Number(addon.sisa_kuota) || 0,
+                  )
+                  const quantity = Number(addonQuantities[Number(addon.id)]) || 0
+                  return (
+                    <div key={addon.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-800">{addon.nama_tiket}</p>
+                        <p className="text-xs text-slate-500">Untuk {parent?.nama_tiket || addon.main_ticket_name} · {formatRupiah(addon.harga)} per addon</p>
+                        <p className="text-xs text-slate-500">Maks. {maxQuantity} (sesuai jumlah tiket utama)</p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          aria-label={`Kurangi ${addon.nama_tiket}`}
+                          disabled={quantity <= 0 || submitting}
+                          onClick={() => setAddonQuantities((current) => ({ ...current, [Number(addon.id)]: Math.max(0, quantity - 1) }))}
+                        >−</Button>
+                        <span className="min-w-5 text-center font-semibold">{quantity}</span>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          aria-label={`Tambah ${addon.nama_tiket}`}
+                          disabled={quantity >= maxQuantity || submitting}
+                          onClick={() => setAddonQuantities((current) => ({ ...current, [Number(addon.id)]: Math.min(maxQuantity, quantity + 1) }))}
+                        >+</Button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </Card>
+          )}
 
           <Card className="p-6">
             <h2 className="mb-4 text-lg font-bold text-slate-900">Kode Voucher</h2>

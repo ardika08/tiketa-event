@@ -29,6 +29,7 @@ export function normalizeTicketType(t) {
 export function normalizeEvent(e) {
   if (!e) return null
   const tiket = (e.tiket || []).map(normalizeTicketType)
+  const addons = (e.addons || []).map(normalizeTicketType)
   const organizer =
     typeof e.organizer === 'string'
       ? e.organizer
@@ -37,6 +38,7 @@ export function normalizeEvent(e) {
     ...e,
     organizer,
     tiket,
+    addons,
     total_sisa_kuota:
       e.total_sisa_kuota ?? tiket.reduce((sum, t) => sum + (t.sisa_kuota || 0), 0),
   }

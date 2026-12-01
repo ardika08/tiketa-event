@@ -3,20 +3,22 @@
 namespace App\Http\Controllers\Api\Public;
 
 use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Http\Controllers\Controller;
+use App\Http\Resources\OrderResource;
 use App\Models\Order;
 use App\Models\TicketType;
 use App\Services\OrderService;
+use App\Services\PaymentManager;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
 /**
  * Pembelian tiket addon.
  *
- * Aturannya: addon hanya boleh dibeli orang yang SUDAH punya tiket lunas di
- * event yang sama. Buktinya adalah kode pesanan induk. Tanpa aturan ini,
- * tiket addon jadi pintu belakang untuk membeli tiket murah tanpa tiket
- * utama — persis yang ingin dicegah fitur ini.
+ * Aturannya: addon hanya boleh dibeli jika kode pesanan menunjukkan tiket utama
+ * pasangannya di event yang sama sudah lunas dan masih berlaku. Tanpa aturan ini,
+ * tiket addon jadi pintu belakang untuk membeli tiket murah tanpa tiket utama.
  *
  * Alur dua langkah supaya pembeli tidak perlu bayar dulu untuk tahu kodenya
  * salah:
@@ -29,7 +31,7 @@ class AddonOrderController extends Controller
     /**
      * Validasi kode pesanan induk dan daftar addon yang tersedia.
      */
-    public function validateCode(Request $request)
+    public function validateCode(Request $request, OrderService $orders)
     {
         $data = $request->validate([
             'kode_order' => ['required', 'string'],
@@ -49,20 +51,30 @@ class AddonOrderController extends Controller
             ->where('status', 'aktif')
             ->orderBy('harga')
             ->get()
-            ->map(fn (TicketType $t) => [
-                'id' => $t->id,
-                'nama_tiket' => $t->nama_tiket,
-                'harga' => (float) $t->harga,
-                'sisa_kuota' => (int) $t->sisa_kuota,
-                'max_per_order' => (int) $t->max_per_order,
-                'habis' => $t->sisa_kuota < 1,
-            ])
+            ->map(function (TicketType $t) use ($induk, $orders) {
+                $jumlahMaks = $orders->maxAddonQuantityForOrder($induk, $t);
+                if ($jumlahMaks < 1 || $t->sisa_kuota < 1) {
+                    return null;
+                }
+
+                return [
+                    'id' => $t->id,
+                    'nama_tiket' => $t->nama_tiket,
+                    'harga' => (float) $t->harga,
+                    'sisa_kuota' => (int) $t->sisa_kuota,
+                    'max_per_order' => (int) $t->max_per_order,
+                    'jumlah_maks' => min($jumlahMaks, (int) $t->sisa_kuota),
+                    'addon_for_ticket_type_id' => (int) $t->addon_for_ticket_type_id,
+                    'main_ticket_name' => $t->addonForTicketType?->nama_tiket,
+                ];
+            })
+            ->filter()
             ->values()
             ->all();
 
         if (! $addons) {
             throw ValidationException::withMessages([
-                'kode_order' => 'Event ini belum menyediakan tiket addon.',
+                'kode_order' => 'Tidak ada addon yang tersedia untuk tiket utama pada pesanan ini.',
             ]);
         }
 
@@ -85,7 +97,7 @@ class AddonOrderController extends Controller
     /**
      * Buat pesanan addon yang tertaut ke pesanan induk.
      */
-    public function store(Request $request, OrderService $orders)
+    public function store(Request $request, OrderService $orders, PaymentManager $payments)
     {
         $data = $request->validate([
             'kode_order' => ['required', 'string'],
@@ -117,14 +129,34 @@ class AddonOrderController extends Controller
 
         $order = $orders->createAddon($induk, $addon, [
             'nama' => $data['nama'],
-            // Addon selalu memakai kontak pesanan induk supaya e-tiketnya
-            // masuk ke kotak masuk yang sama — pembeli tidak perlu ingat
-            // email kedua.
             'email' => $induk->email,
             'whatsapp' => $induk->whatsapp,
         ], (int) ($data['jumlah'] ?? 1));
 
-        return response()->json(['data' => $order], 201);
+        if ((float) $order->total_harga <= 0) {
+            $order->payments()->create([
+                'jumlah' => 0,
+                'status' => PaymentStatus::PENDING,
+                'provider' => 'gratis',
+                'metode' => 'gratis',
+                'payload' => ['sumber' => 'addon_gratis'],
+            ]);
+            $order = $orders->markPaid($order, ['sumber' => 'addon_gratis'], 'gratis');
+
+            return (new OrderResource($order))->response()->setStatusCode(201);
+        }
+
+        $created = $payments->createFor($order);
+        if (! $created) {
+            $orders->cancel($order);
+            throw ValidationException::withMessages([
+                'gateway' => 'Tidak ada metode pembayaran yang tersedia saat ini. Coba lagi nanti.',
+            ]);
+        }
+
+        return (new OrderResource($order->fresh($orders->relations())))
+            ->response()
+            ->setStatusCode(201);
     }
 
     /**

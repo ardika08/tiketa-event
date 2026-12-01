@@ -29,6 +29,7 @@ class TicketTypeController extends PartnerController
     {
         $data = $this->validated($request);
         $event = Event::where('organizer_id', $this->organizerId($request))->findOrFail($data['event_id']);
+        $this->validateAddonPair($data, (int) $event->id);
 
         // sisa_kuota = angka turunan: kategori baru selalu mulai dengan kuota penuh.
         $data['sisa_kuota'] = $data['kuota'];
@@ -65,6 +66,7 @@ class TicketTypeController extends PartnerController
             throw ValidationException::withMessages(['event_id' => 'Jenis tiket tidak bisa dipindahkan ke event lain.']);
         }
         unset($data['event_id']);
+        $this->validateAddonPair($data, (int) $ticketType->event_id, $ticketType);
 
         $kuotaLama = $ticketType->kuota;
         $sisaLama = $ticketType->sisa_kuota;
@@ -196,6 +198,55 @@ class TicketTypeController extends PartnerController
         );
     }
 
+    private function validateAddonPair(array &$data, int $eventId, ?TicketType $current = null): void
+    {
+        $isAddon = (bool) ($data['is_addon'] ?? $current?->is_addon ?? false);
+        $hasParentInput = array_key_exists('addon_for_ticket_type_id', $data);
+        $parentId = $hasParentInput
+            ? $data['addon_for_ticket_type_id']
+            : $current?->addon_for_ticket_type_id;
+
+        if (! $isAddon) {
+            if ($parentId !== null) {
+                throw ValidationException::withMessages([
+                    'addon_for_ticket_type_id' => 'Hanya tiket addon yang boleh memiliki pasangan tiket utama.',
+                ]);
+            }
+
+            if (! $current || array_key_exists('is_addon', $data) || $hasParentInput) {
+                $data['addon_for_ticket_type_id'] = null;
+            }
+
+            return;
+        }
+
+        if ($current && $current->addonTypes()->exists()) {
+            throw ValidationException::withMessages([
+                'is_addon' => 'Tiket utama yang sudah menjadi pasangan addon tidak bisa diubah menjadi addon.',
+            ]);
+        }
+
+        if (! $parentId) {
+            throw ValidationException::withMessages([
+                'addon_for_ticket_type_id' => 'Pilih satu jenis tiket utama sebagai pasangan addon ini.',
+            ]);
+        }
+
+        $parent = TicketType::query()
+            ->where('event_id', $eventId)
+            ->where('is_addon', false)
+            ->where('status', 'aktif')
+            ->find($parentId);
+
+        if (! $parent || ($current && (int) $parent->id === (int) $current->id)) {
+            throw ValidationException::withMessages([
+                'addon_for_ticket_type_id' => 'Pasangan harus berupa tiket utama aktif dari event yang sama.',
+            ]);
+        }
+
+        $data['addon_for_ticket_type_id'] = (int) $parent->id;
+    }
+
     private function validated(Request $request, bool $partial = false): array
     {
         $required = $partial ? 'sometimes' : 'required';
@@ -228,6 +279,7 @@ class TicketTypeController extends PartnerController
             // tetap dijual lewat penjualan manual.
             'sembunyi' => ['sometimes', 'boolean'],
             'is_addon' => ['sometimes', 'boolean'],
+            'addon_for_ticket_type_id' => ['sometimes', 'nullable', 'integer', 'exists:ticket_types,id'],
         ]);
     }
 }
