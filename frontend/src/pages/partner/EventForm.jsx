@@ -162,6 +162,16 @@ function EventFormEditor({ id }) {
 
   const save = async (status) => {
     if (savingRef.current) return
+    if (draft?.addon_enabled && !(draft.addon_name || '').trim()) {
+      setTab('tiket')
+      window.alert('Nama addon peserta tambahan wajib diisi.')
+      return
+    }
+    if (draft?.addon_enabled && (Number(draft.addon_quota) < 1 || Number(draft.addon_max_per_main) < 1)) {
+      setTab('tiket')
+      window.alert('Kuota dan batas peserta addon per tiket utama minimal 1.')
+      return
+    }
 
     // Kalau modal edit tiket masih terbuka, isiannya belum masuk daftar.
     // Tanpa ini, perubahan terakhir partner hilang tanpa peringatan.
@@ -261,6 +271,7 @@ function EventFormEditor({ id }) {
           jam_masuk_mulai: t.jam_masuk_mulai || null,
           jam_masuk_selesai: t.jam_masuk_selesai || null,
           gambar_url: t.gambar_url || null,
+          status: t.status || 'aktif',
           is_addon: !!t.is_addon,
           addon_for_ticket_type_id: t.is_addon
             ? ticketIdByKey.get(String(t.addon_for_ticket_type_key)) ?? Number(t.addon_for_ticket_type_key)
@@ -365,9 +376,25 @@ function EventFormEditor({ id }) {
   const [tiketModal, setTiketModal] = useState(null) // _key tiket yang diedit
   const [draft, setDraft] = useState(null)
 
+  const getAddonForTicket = (list, parentKey) => list.find((row) =>
+    row.is_addon && String(row.addon_for_ticket_type_key) === String(parentKey),
+  )
+
   const bukaModalTiket = (t) => {
+    const addon = getAddonForTicket(tiket, t._key)
     setTiketModal(t._key)
-    setDraft({ ...t, session_ids: [...ticketSessionIds(t)] })
+    setDraft({
+      ...t,
+      is_addon: false,
+      session_ids: [...ticketSessionIds(t)],
+      addon_enabled: !!addon && addon.status !== 'nonaktif',
+      addon_row_key: addon?._key ?? null,
+      addon_row_id: addon?.id ?? null,
+      addon_name: addon?.nama_tiket || '',
+      addon_price: Number(addon?.harga) || 0,
+      addon_quota: Number(addon?.kuota) || Math.max(1, Number(t.kuota) || 1),
+      addon_max_per_main: Number(addon?.max_per_order) || 2,
+    })
   }
 
   // Batal pada tiket BARU berarti membuang baris kosongnya. Tanpa ini,
@@ -395,17 +422,50 @@ function EventFormEditor({ id }) {
     })
   }
 
-  // Gabungkan draft yang masih terbuka ke dalam daftar, lalu kembalikan
-  // daftar hasilnya. Nilainya dikembalikan (bukan hanya di-set) karena
-  // setTiket bersifat asinkron: pada render yang sama, variabel `tiket`
-  // di save() belum tentu sudah memuat perubahan terbaru.
   const gabungDraft = (daftar) => {
-    if (!draft) return daftar
-    return daftar
-      .map((t) => (t._key === draft._key
-        ? ((draft.nama_tiket || '').trim() ? { ...draft, id: t.id, nama_tiket: draft.nama_tiket.trim() } : t)
-        : t))
-      .filter((t) => (t.nama_tiket || '').trim() || t.id)
+    if (!draft) return daftar.filter((t) => (t.nama_tiket || '').trim() || t.id)
+
+    const current = daftar.find((t) => String(t._key) === String(draft._key))
+    const addon = getAddonForTicket(daftar, draft._key)
+    const {
+      addon_enabled, addon_row_key, addon_row_id, addon_name, addon_price,
+      addon_quota, addon_max_per_main, ...mainDraft
+    } = draft
+    const main = {
+      ...mainDraft,
+      id: current?.id ?? mainDraft.id,
+      nama_tiket: (mainDraft.nama_tiket || '').trim(),
+      is_addon: false,
+      addon_for_ticket_type_key: '',
+    }
+    let next = daftar.map((t) => String(t._key) === String(draft._key) ? main : t)
+
+    if (addon_enabled && (addon_name || '').trim()) {
+      const child = {
+        ...(addon || {}),
+        _key: addon?._key ?? addon_row_key ?? `addon-${draft._key}`,
+        id: addon?.id ?? addon_row_id ?? null,
+        nama_tiket: addon_name.trim(),
+        harga: Math.max(0, Number(addon_price) || 0),
+        kuota: Math.max(1, Number(addon_quota) || 1),
+        max_per_order: Math.max(1, Number(addon_max_per_main) || 1),
+        sisa_kuota: addon?.sisa_kuota ?? Math.max(1, Number(addon_quota) || 1),
+        jam_masuk_mulai: main.jam_masuk_mulai || null,
+        jam_masuk_selesai: main.jam_masuk_selesai || null,
+        gambar_url: main.gambar_url || null,
+        is_addon: true,
+        status: 'aktif',
+        addon_for_ticket_type_key: String(main._key),
+        session_ids: ticketSessionIds(main),
+      }
+      next = addon
+        ? next.map((t) => String(t._key) === String(addon._key) ? child : t)
+        : [...next, child]
+    } else if (addon) {
+      next = next.map((t) => String(t._key) === String(addon._key) ? { ...t, status: 'nonaktif' } : t)
+    }
+
+    return next.filter((t) => (t.nama_tiket || '').trim() || t.id)
   }
 
   const simpanDraft = () => {
@@ -413,10 +473,13 @@ function EventFormEditor({ id }) {
     const nama = (draft.nama_tiket || '').trim()
     if (!nama) return alert('Nama tiket wajib diisi.')
     if (Number(draft.kuota) < 1) return alert('Kuota minimal 1.')
+    if (draft.addon_enabled && !(draft.addon_name || '').trim()) return alert('Nama addon peserta tambahan wajib diisi.')
+    if (draft.addon_enabled && Number(draft.addon_quota) < 1) return alert('Kuota addon minimal 1.')
+    if (draft.addon_enabled && Number(draft.addon_max_per_main) < 1) return alert('Batas addon per tiket utama minimal 1.')
     if (eventSessions.length > 0 && ticketSessionIds(draft).length === 0) {
       return alert('Pilih minimal 1 sesi — tanpa sesi, QR tiket ini tidak bisa dipakai check-in.')
     }
-    setTiket((list) => list.map((t) => (t._key === draft._key ? { ...draft, id: t.id, nama_tiket: nama } : t)))
+    setTiket((list) => gabungDraft(list))
     setTiketModal(null)
     setDraft(null)
   }
@@ -631,7 +694,7 @@ function EventFormEditor({ id }) {
             </Button>
           </div>
           {(() => {
-            const { celah, bentrok, jumlahBerjadwal } = cariCelahJam(tiket)
+            const { celah, bentrok, jumlahBerjadwal } = cariCelahJam(tiket.filter((t) => !t.is_addon))
             if (!jumlahBerjadwal) return null
             return (
               <div className="mb-4 space-y-2">
@@ -656,12 +719,12 @@ function EventFormEditor({ id }) {
             )
           })()}
           <div className="space-y-4">
-            {tiket.length === 0 && (
+            {tiket.filter((t) => !t.is_addon).length === 0 && (
               <div className="rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-500">
                 Belum ada jenis tiket. Klik <span className="font-semibold text-slate-700">Tambah</span> untuk menambahkan.
               </div>
             )}
-            {tiket.length > 0 && (
+            {tiket.filter((t) => !t.is_addon).length > 0 && (
               <div className="overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full min-w-[660px] text-sm">
                   <thead>
@@ -675,8 +738,9 @@ function EventFormEditor({ id }) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {tiket.map((t) => {
+                    {tiket.filter((t) => !t.is_addon).map((t) => {
                       const sesi = ticketSessionIds(t)
+                      const addon = getAddonForTicket(tiket, t._key)
                       const bundle = isBundleTicket(t)
                       const belumSesi = eventSessions.length > 0 && sesi.length === 0
                       return (
@@ -699,6 +763,11 @@ function EventFormEditor({ id }) {
                                   {bundle && <Badge color="brand">Bundle</Badge>}
                                 </div>
                                 <p className="text-[11px] text-slate-400">maks {t.max_per_order}/pesanan</p>
+                                {addon && addon.status !== 'nonaktif' && (
+                                  <p className="mt-0.5 text-[11px] font-medium text-brand-700">
+                                    Addon: {addon.nama_tiket} · {formatRupiah(addon.harga)} · maks {addon.max_per_order}/peserta utama
+                                  </p>
+                                )}
                               </div>
                             </div>
                           </td>
@@ -735,7 +804,12 @@ function EventFormEditor({ id }) {
                                 variant="ghost"
                                 className="text-rose-600"
                                 title="Hapus dari daftar"
-                                onClick={() => setTiket((l) => l.filter((x) => x._key !== t._key))}
+                                onClick={() => {
+                                  const addon = getAddonForTicket(tiket, t._key)
+                                  setTiket((list) => list.filter((row) =>
+                                    String(row._key) !== String(t._key) && (!addon || String(row._key) !== String(addon._key)),
+                                  ))
+                                }}
                               >
                                 <Trash2 size={15} />
                               </Button>
@@ -825,34 +899,47 @@ function EventFormEditor({ id }) {
               <input
                 type="checkbox"
                 className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300"
-                checked={!!draft.is_addon}
+                checked={!!draft.addon_enabled}
                 onChange={(e) => {
-                  ubahDraft('is_addon', e.target.checked)
-                  if (!e.target.checked) ubahDraft('addon_for_ticket_type_key', '')
+                  const enabled = e.target.checked
+                  setDraft((current) => current ? {
+                    ...current,
+                    addon_enabled: enabled,
+                    addon_name: enabled ? (current.addon_name || 'Peserta tambahan') : current.addon_name,
+                    addon_quota: enabled ? (Number(current.addon_quota) || Math.max(1, Number(current.kuota) || 1)) : current.addon_quota,
+                    addon_max_per_main: enabled ? (Number(current.addon_max_per_main) || 2) : current.addon_max_per_main,
+                  } : current)
                 }}
               />
               <span>
-                <span className="block text-sm font-semibold text-slate-800">Jadikan tiket addon</span>
+                <span className="block text-sm font-semibold text-slate-800">Sediakan addon peserta tambahan</span>
                 <span className="mt-0.5 block text-xs text-slate-500">
-                  Addon bisa dipilih bersama tiket utamanya saat checkout, atau dibeli kemudian dengan kode pesanan utama yang sudah lunas. Maksimal satu addon per tiket utama.
+                  Pembeli bisa membeli peserta tambahan saat checkout atau setelah pesanan utama lunas. Setiap peserta mendapat nama dan QR sendiri.
                 </span>
               </span>
             </label>
 
-            {draft.is_addon && (
-              <div>
-                <label className="label text-xs">Tiket utama pasangan</label>
-                <select
-                  className="input"
-                  value={draft.addon_for_ticket_type_key || ''}
-                  onChange={(e) => ubahDraft('addon_for_ticket_type_key', e.target.value)}
-                >
-                  <option value="">Pilih tiket utama</option>
-                  {tiket.filter((ticket) => !ticket.is_addon && String(ticket._key) !== String(draft._key)).map((ticket) => (
-                    <option key={ticket._key} value={String(ticket._key)}>{ticket.nama_tiket || 'Tiket baru'}</option>
-                  ))}
-                </select>
-                <p className="mt-1.5 text-xs text-slate-500">Addon hanya bisa dibeli jika tiket utama ini ada di pesanan yang sama atau sudah lunas. Jumlah addon maksimal mengikuti jumlah tiket utama.</p>
+            {draft.addon_enabled && (
+              <div className="space-y-3 rounded-xl border border-brand-200 bg-brand-50/40 p-4">
+                <div>
+                  <label className="label text-xs">Jenis / nama addon</label>
+                  <Input value={draft.addon_name || ''} onChange={(e) => ubahDraft('addon_name', e.target.value)} placeholder="Contoh: Peserta tambahan" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="label text-xs">Harga per peserta (Rp)</label>
+                    <Input type="number" min="0" value={draft.addon_price ?? 0} onChange={(e) => ubahDraft('addon_price', Number(e.target.value))} />
+                  </div>
+                  <div>
+                    <label className="label text-xs">Kuota peserta addon</label>
+                    <Input type="number" min="1" value={draft.addon_quota ?? 1} onChange={(e) => ubahDraft('addon_quota', Number(e.target.value))} />
+                  </div>
+                </div>
+                <div>
+                  <label className="label text-xs">Maks peserta tambahan per tiket utama</label>
+                  <Input type="number" min="1" value={draft.addon_max_per_main ?? 2} onChange={(e) => ubahDraft('addon_max_per_main', Number(e.target.value))} />
+                  <p className="mt-1 text-xs text-slate-500">Contoh: isi 2 berarti satu tiket utama bisa membeli sampai 2 peserta tambahan.</p>
+                </div>
               </div>
             )}
 

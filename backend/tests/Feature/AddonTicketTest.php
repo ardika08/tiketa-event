@@ -168,10 +168,11 @@ class AddonTicketTest extends TestCase
         $tiketUtama = $this->createTicketType($event, ['harga' => 500000, 'kuota' => 100, 'sisa_kuota' => 100]);
         $tiketUtamaLain = $this->createTicketType($event, ['nama_tiket' => 'VIP', 'harga' => 900000]);
         $tiketAddon = $this->createTicketType($event, [
-            'nama_tiket' => 'Addon Pasangan',
+            'nama_tiket' => 'Addon Peserta Tambahan',
             'harga' => 150000,
             'kuota' => 50,
             'sisa_kuota' => 50,
+            'max_per_order' => 2,
             'is_addon' => true,
             'addon_for_ticket_type_id' => $tiketUtama->id,
         ]);
@@ -194,18 +195,28 @@ class AddonTicketTest extends TestCase
                 ['ticket_type_id' => $tiketUtama->id, 'jumlah' => 1],
                 ['ticket_type_id' => $tiketAddon->id, 'jumlah' => 2],
             ],
-        ])->assertStatus(422)->assertJsonValidationErrors('items');
+            'form_data' => ['ticket_holders' => [$tiketAddon->id => ['Dewi']]],
+        ])->assertStatus(422)->assertJsonValidationErrors("form_data.ticket_holders.{$tiketAddon->id}");
 
         $checkout = $this->postJson('/api/orders', $buyer + [
             'items' => [
                 ['ticket_type_id' => $tiketUtama->id, 'jumlah' => 1],
-                ['ticket_type_id' => $tiketAddon->id, 'jumlah' => 1],
+                ['ticket_type_id' => $tiketAddon->id, 'jumlah' => 2],
             ],
+            'form_data' => ['ticket_holders' => [$tiketAddon->id => ['Dewi', 'Rani']]],
         ])->assertCreated()
             ->assertJsonPath('data.status', OrderStatus::PENDING->value)
-            ->assertJsonPath('data.subtotal', 650000);
+            ->assertJsonPath('data.subtotal', 800000);
 
         $this->assertCount(2, $checkout->json('data.items'));
+        $orderCode = $checkout->json('data.kode_order');
+        $this->getJson("/api/payments/{$orderCode}/fake")->assertOk();
+        $order = Order::where('kode_order', $orderCode)->firstOrFail();
+        $addonTickets = $order->tickets()->where('ticket_type_id', $tiketAddon->id)->with('passes')->orderBy('id')->get();
+        $this->assertSame(['Dewi', 'Rani'], $addonTickets->pluck('nama_pemegang')->all());
+        $this->assertSame(2, $addonTickets->flatMap(fn ($ticket) => $ticket->passes)->pluck('kode_qr')->unique()->count());
+        $this->assertSame(3, $order->tickets()->count());
+
         $public = $this->getJson("/api/events/{$event->slug}")->assertOk();
         $this->assertFalse(collect($public->json('data.tiket'))->pluck('id')->contains($tiketAddon->id));
         $this->assertSame($tiketAddon->id, $public->json('data.addons.0.id'));
@@ -251,26 +262,28 @@ class AddonTicketTest extends TestCase
 
         $addonId = $val->json('data.addons.0.id');
         $this->assertSame(150000, $val->json('data.addons.0.harga'));
+        $this->assertSame(2, $val->json('data.addons.0.jumlah_maks'));
 
         $this->postJson('/api/addons', [
             'kode_order' => $induk->kode_order,
             'ticket_type_id' => $addonId,
             'jumlah' => 2,
-            'nama' => 'Suami Sinta',
-        ])->assertStatus(422)->assertJsonValidationErrors('jumlah');
+            'nama' => 'Sinta',
+            'ticket_holders' => ['Dewi'],
+        ])->assertStatus(422)->assertJsonValidationErrors('ticket_holders');
 
-        // 2. Beli addon → pesanan baru tertaut ke induk, tetapi masih pending.
         $beli = $this->postJson('/api/addons', [
             'kode_order' => $induk->kode_order,
             'ticket_type_id' => $addonId,
-            'jumlah' => 1,
-            'nama' => 'Suami Sinta',
+            'jumlah' => 2,
+            'nama' => 'Sinta',
+            'ticket_holders' => ['Dewi', 'Rani'],
         ])->assertCreated()
             ->assertJsonPath('data.status', OrderStatus::PENDING->value);
 
         $orderAddon = Order::where('kode_order', $beli->json('data.kode_order'))->firstOrFail();
         $this->assertSame($induk->id, $orderAddon->addon_dari_order_id);
-        $this->assertSame(150000.0, (float) $orderAddon->total_harga);
+        $this->assertSame(300000.0, (float) $orderAddon->total_harga);
         $this->assertSame(0, $orderAddon->tickets()->count(), 'tiket tidak terbit sebelum pembayaran dikonfirmasi');
         $this->assertNotEmpty($beli->json('data.payment_provider'));
         $this->assertSame('sinta@mail.com', $orderAddon->email);
@@ -279,8 +292,11 @@ class AddonTicketTest extends TestCase
         $this->getJson("/api/payments/{$orderAddon->kode_order}/fake")->assertOk();
         $orderAddon->refresh();
         $this->assertSame(OrderStatus::PAID, $orderAddon->status);
-        $this->assertSame(1, $orderAddon->tickets()->count());
-        $this->assertSame(19, $tiketAddon->fresh()->sisa_kuota);
+        $addonTickets = $orderAddon->tickets()->with('passes')->orderBy('id')->get();
+        $this->assertSame(['Dewi', 'Rani'], $addonTickets->pluck('nama_pemegang')->all());
+        $this->assertSame(2, $addonTickets->flatMap(fn ($ticket) => $ticket->passes)->pluck('kode_qr')->unique()->count());
+        $this->assertSame(2, $orderAddon->tickets()->count());
+        $this->assertSame(18, $tiketAddon->fresh()->sisa_kuota);
     }
 
     /**

@@ -32,27 +32,34 @@ export default function Checkout() {
 
   const event = state?.event || draft?.event || searchParams.get('event') || null
   const sourceItems = state?.items || draft?.items || []
-  const addonIds = new Set((event?.addons || []).map((addon) => Number(addon.id)))
+  const addonIds = useMemo(() => new Set((event?.addons || []).map((addon) => Number(addon.id))), [event?.addons])
   const primaryItems = useMemo(
     () => sourceItems.filter((item) => !addonIds.has(Number(item.ticketId ?? item.id))),
-    [sourceItems, event],
+    [sourceItems, addonIds],
   )
   const [addonQuantities, setAddonQuantities] = useState(() => Object.fromEntries(
     sourceItems
       .filter((item) => addonIds.has(Number(item.ticketId ?? item.id)))
       .map((item) => [Number(item.ticketId ?? item.id), Number(item.jumlah) || 0]),
   ))
-  const primaryQuantityById = new Map(primaryItems.map((item) => [Number(item.ticketId ?? item.id), Number(item.jumlah) || 0]))
+  const primaryQuantityById = useMemo(() => new Map(
+    primaryItems.map((item) => [Number(item.ticketId ?? item.id), Number(item.jumlah) || 0]),
+  ), [primaryItems])
   const eligibleAddons = useMemo(
     () => (event?.addons || []).filter((addon) => primaryQuantityById.get(Number(addon.addon_for_ticket_type_id)) > 0),
-    [event, primaryItems],
+    [event?.addons, primaryQuantityById],
   )
+  const maxAddonQuantity = useMemo(() => (addon) => {
+    const parentQuantity = primaryQuantityById.get(Number(addon.addon_for_ticket_type_id)) || 0
+    const perParentLimit = Number(addon.max_per_order) || 1
+    return Math.min(parentQuantity * perParentLimit, Number(addon.sisa_kuota) || 0)
+  }, [primaryQuantityById])
   const items = useMemo(() => [
     ...primaryItems,
     ...eligibleAddons
-      .map((addon) => ({ ...addon, ticketId: addon.id, jumlah: Number(addonQuantities[Number(addon.id)]) || 0 }))
+      .map((addon) => ({ ...addon, ticketId: addon.id, jumlah: Math.min(Number(addonQuantities[Number(addon.id)]) || 0, maxAddonQuantity(addon)) }))
       .filter((addon) => addon.jumlah > 0),
-  ], [primaryItems, eligibleAddons, addonQuantities])
+  ], [primaryItems, eligibleAddons, addonQuantities, maxAddonQuantity])
   const itemGroups = groupItemsBySession(event, items)
   const eventFields = (event?.formFields || []).filter((f) => f.status !== 'nonaktif')
   const allFields = eventFields.length
@@ -67,6 +74,7 @@ export default function Checkout() {
     nama: '', email: '', whatsapp: '', instagram: '', tiktok: '', threads: '',
     ...restoreScopedAnswers(matchingDraft?.buyer || {}, matchingDraft?.event?.formFields || [], relevantFields),
   })
+  const [addonHolderNames, setAddonHolderNames] = useState(() => matchingDraft?.buyer?.addon_holder_names || {})
   const [errors, setErrors] = useState({})
   const [voucherCode, setVoucherCode] = useState('')
   const orderItems = items.map((it) => ({ ticket_type_id: it.ticketId ?? it.id, jumlah: it.jumlah }))
@@ -84,7 +92,7 @@ export default function Checkout() {
 
   useEffect(() => {
     if (!event || items.length === 0) return
-    updateDraft({ items, event, buyer: form, voucher })
+    updateDraft({ items, event, buyer: { ...form, addon_holder_names: addonHolderNames }, voucher })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -134,6 +142,14 @@ export default function Checkout() {
     if (!form.whatsapp.trim()) e.whatsapp = 'Nomor WhatsApp wajib diisi'
     else if (!/^[0-9+\-\s]{8,16}$/.test(form.whatsapp)) e.whatsapp = 'Format WhatsApp tidak valid'
     collectFieldErrors(relevantFields, form, e)
+    for (const addon of eligibleAddons) {
+      const id = Number(addon.id)
+      const quantity = Number(addonQuantities[id]) || 0
+      const names = addonHolderNames[id] || []
+      for (let index = 0; index < quantity; index++) {
+        if (!String(names[index] || '').trim()) e[`addon_holder_${id}_${index}`] = `Nama peserta tambahan ${index + 1} wajib diisi`
+      }
+    }
     setErrors(e)
     return Object.keys(e).length === 0
   }
@@ -172,7 +188,7 @@ export default function Checkout() {
       return
     }
     if (!validate()) return
-    updateDraft({ items, event, buyer: form, voucher })
+    updateDraft({ items, event, buyer: { ...form, addon_holder_names: addonHolderNames }, voucher })
 
     const orderLevel = {}
     const perTicket = {}
@@ -187,6 +203,13 @@ export default function Checkout() {
     const formData = {}
     if (Object.keys(orderLevel).length) formData.order = orderLevel
     if (Object.keys(perTicket).length) formData.tickets = perTicket
+    const ticketHolders = {}
+    for (const addon of eligibleAddons) {
+      const id = Number(addon.id)
+      const quantity = Number(addonQuantities[id]) || 0
+      if (quantity > 0) ticketHolders[id] = (addonHolderNames[id] || []).slice(0, quantity).map((name) => name.trim())
+    }
+    if (Object.keys(ticketHolders).length) formData.ticket_holders = ticketHolders
 
     const getSocialVal = (socialKey) => {
       const found = globalFields.find(({ field: f }) => f.key === socialKey || f.label.toLowerCase() === socialKey)
@@ -272,6 +295,23 @@ export default function Checkout() {
   }
 
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }))
+  const setAddonQuantity = (addonId, value) => {
+    const id = Number(addonId)
+    const quantity = Math.max(0, Math.floor(Number(value) || 0))
+    setAddonQuantities((current) => ({ ...current, [id]: quantity }))
+    setAddonHolderNames((current) => ({
+      ...current,
+      [id]: Array.from({ length: quantity }, (_, index) => current[id]?.[index] || ''),
+    }))
+  }
+  const setAddonHolderName = (addonId, index, value) => {
+    const id = Number(addonId)
+    setAddonHolderNames((current) => {
+      const names = [...(current[id] || [])]
+      names[index] = value
+      return { ...current, [id]: names }
+    })
+  }
 
   return (
     <div className="container-page py-8">
@@ -309,45 +349,64 @@ export default function Checkout() {
 
           {eligibleAddons.length > 0 && (
             <Card className="p-6">
-              <h2 className="mb-1 text-lg font-bold text-slate-900">Addon untuk tiket pilihanmu</h2>
-              <p className="mb-4 text-sm text-slate-500">Addon opsional ini ikut dihitung ke pembayaran checkout. Jumlahnya maksimal sebanyak tiket utama pasangannya.</p>
-              <div className="space-y-3">
+              <h2 className="mb-1 text-lg font-bold text-slate-900">Peserta tambahan untuk tiket pilihanmu</h2>
+              <p className="mb-4 text-sm text-slate-500">Pilih addon opsional; setiap peserta tambahan mengisi nama sendiri dan akan mendapat tiket/QR sendiri. Bisa dibeli sekarang atau setelah pesanan utama lunas.</p>
+              <div className="space-y-4">
                 {eligibleAddons.map((addon) => {
                   const parentId = Number(addon.addon_for_ticket_type_id)
                   const parent = primaryItems.find((item) => Number(item.ticketId ?? item.id) === parentId)
-                  const parentQuantity = Number(parent?.jumlah) || 0
-                  const maxQuantity = Math.min(
-                    parentQuantity,
-                    Number(addon.max_per_order) || parentQuantity,
-                    Number(addon.sisa_kuota) || 0,
-                  )
-                  const quantity = Number(addonQuantities[Number(addon.id)]) || 0
+                  const perParentLimit = Number(addon.max_per_order) || 1
+                  const maxQuantity = maxAddonQuantity(addon)
+                  const id = Number(addon.id)
+                  const quantity = Math.min(Number(addonQuantities[id]) || 0, maxQuantity)
+                  const names = addonHolderNames[id] || []
                   return (
-                    <div key={addon.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3">
-                      <div className="min-w-0">
-                        <p className="font-semibold text-slate-800">{addon.nama_tiket}</p>
-                        <p className="text-xs text-slate-500">Untuk {parent?.nama_tiket || addon.main_ticket_name} · {formatRupiah(addon.harga)} per addon</p>
-                        <p className="text-xs text-slate-500">Maks. {maxQuantity} (sesuai jumlah tiket utama)</p>
+                    <div key={addon.id} className="space-y-3 rounded-xl border border-slate-200 p-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-800">{addon.nama_tiket}</p>
+                          <p className="text-xs text-slate-500">Untuk {parent?.nama_tiket || addon.main_ticket_name} · {formatRupiah(addon.harga)} per peserta tambahan</p>
+                          <p className="text-xs text-slate-500">Maks. {maxQuantity} peserta ({perParentLimit} per tiket utama)</p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            aria-label={`Kurangi ${addon.nama_tiket}`}
+                            disabled={quantity <= 0 || submitting}
+                            onClick={() => setAddonQuantity(id, quantity - 1)}
+                          >−</Button>
+                          <span className="min-w-5 text-center font-semibold">{quantity}</span>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            aria-label={`Tambah ${addon.nama_tiket}`}
+                            disabled={quantity >= maxQuantity || submitting}
+                            onClick={() => setAddonQuantity(id, Math.min(maxQuantity, quantity + 1))}
+                          >+</Button>
+                        </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          aria-label={`Kurangi ${addon.nama_tiket}`}
-                          disabled={quantity <= 0 || submitting}
-                          onClick={() => setAddonQuantities((current) => ({ ...current, [Number(addon.id)]: Math.max(0, quantity - 1) }))}
-                        >−</Button>
-                        <span className="min-w-5 text-center font-semibold">{quantity}</span>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          aria-label={`Tambah ${addon.nama_tiket}`}
-                          disabled={quantity >= maxQuantity || submitting}
-                          onClick={() => setAddonQuantities((current) => ({ ...current, [Number(addon.id)]: Math.min(maxQuantity, quantity + 1) }))}
-                        >+</Button>
-                      </div>
+                      {quantity > 0 && (
+                        <div className="grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2">
+                          {Array.from({ length: quantity }, (_, index) => (
+                            <Field
+                              key={`${id}-${index}`}
+                              label={`Nama peserta tambahan ${index + 1}`}
+                              required
+                              error={errors[`addon_holder_${id}_${index}`]}
+                            >
+                              <Input
+                                value={names[index] || ''}
+                                onChange={(e) => setAddonHolderName(id, index, e.target.value)}
+                                placeholder="Nama sesuai identitas"
+                                maxLength={120}
+                              />
+                            </Field>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )
                 })}

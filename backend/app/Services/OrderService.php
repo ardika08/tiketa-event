@@ -78,7 +78,7 @@ class OrderService
                 if ($jumlah < 1) {
                     throw ValidationException::withMessages(['items' => "Jumlah tiket {$ticketType->nama_tiket} tidak valid."]);
                 }
-                if ($jumlah > $ticketType->max_per_order) {
+                if (! $ticketType->is_addon && $jumlah > $ticketType->max_per_order) {
                     throw ValidationException::withMessages(['items' => "Maksimal {$ticketType->max_per_order} tiket untuk {$ticketType->nama_tiket} per pesanan."]);
                 }
                 if (! $ticketType->hasStock($jumlah)) {
@@ -122,11 +122,28 @@ class OrderService
                         'items' => "Pilih tiket utama {$parent->nama_tiket} untuk membeli addon {$addon->nama_tiket}.",
                     ]);
                 }
-                if ($jumlahAddon > $jumlahUtama) {
+                $maksPerTiketUtama = $addon->max_per_order === null ? 1 : max(0, (int) $addon->max_per_order);
+                $jumlahMaksAddon = $jumlahUtama * $maksPerTiketUtama;
+                if ($jumlahAddon > $jumlahMaksAddon) {
                     throw ValidationException::withMessages([
-                        'items' => "Jumlah addon {$addon->nama_tiket} tidak boleh melebihi jumlah tiket {$parent->nama_tiket}.",
+                        'items' => "Jumlah addon {$addon->nama_tiket} melebihi batas {$maksPerTiketUtama} per tiket {$parent->nama_tiket}.",
                     ]);
                 }
+
+                $formData = $buyer['form_data'] ?? [];
+                $holderNamesInput = $formData['ticket_holders'][$addon->id] ?? [];
+                $holderNames = is_array($holderNamesInput)
+                    ? array_values(array_map(static fn ($name) => is_string($name) ? trim($name) : '', $holderNamesInput))
+                    : [];
+                $invalidNames = count($holderNames) !== $jumlahAddon
+                    || collect($holderNames)->contains(fn ($name) => $name === '' || mb_strlen($name) > 120);
+                if ($invalidNames) {
+                    throw ValidationException::withMessages([
+                        "form_data.ticket_holders.{$addon->id}" => "Isi nama setiap peserta addon {$addon->nama_tiket} (maksimal 120 karakter).",
+                    ]);
+                }
+                $formData['ticket_holders'][$addon->id] = $holderNames;
+                $buyer['form_data'] = $formData;
             }
 
             $voucher = null;
@@ -491,6 +508,9 @@ class OrderService
             return;
         }
 
+        $holderNames = data_get($order->form_data ?? [], 'ticket_holders', []);
+        $holderOffsets = [];
+
         foreach ($order->items as $item) {
             $ticketType = $item->ticketType;
 
@@ -502,12 +522,19 @@ class OrderService
             $sessionIds = $sessions->isEmpty() ? [null] : $sessions->pluck('id')->all();
 
             for ($i = 0; $i < $item->jumlah; $i++) {
+                $holderName = $order->nama_pembeli;
+                if ($ticketType->is_addon) {
+                    $offset = $holderOffsets[$ticketType->id] ?? 0;
+                    $holderName = trim((string) ($holderNames[$ticketType->id][$offset] ?? $holderName));
+                    $holderOffsets[$ticketType->id] = $offset + 1;
+                }
+
                 $ticket = Ticket::create([
                     'order_id' => $order->id,
                     'order_item_id' => $item->id,
                     'ticket_type_id' => $ticketType->id,
                     'kode_tiket' => $this->uniqueTicketCode(),
-                    'nama_pemegang' => $order->nama_pembeli,
+                    'nama_pemegang' => $holderName,
                 ]);
 
                 foreach ($sessionIds as $sessionId) {
@@ -631,12 +658,12 @@ class OrderService
             ->get()
             ->sum(fn (Order $child) => $child->items->sum('jumlah'));
 
-        $remainingPerMainTicket = max(0, $eligibleMainTickets - $usedInMainOrder - $usedInAddonOrders);
-        $maxPerOrder = $addon->max_per_order === null
-            ? $eligibleMainTickets
+        $maxPerTiketUtama = $addon->max_per_order === null
+            ? 1
             : max(0, (int) $addon->max_per_order);
+        $remainingCapacity = max(0, ($eligibleMainTickets * $maxPerTiketUtama) - $usedInMainOrder - $usedInAddonOrders);
 
-        return min($remainingPerMainTicket, $maxPerOrder);
+        return $remainingCapacity;
     }
 
     /**
@@ -644,13 +671,24 @@ class OrderService
      * PaymentManager; tiket hanya diterbitkan setelah markPaid dari callback.
      * Reservasi kuota dilepas jika pembayaran gagal/kedaluwarsa.
      *
-     * @param  array{nama:string, email:?string, whatsapp:?string}  $buyer
+     * @param  array{nama:string, email:?string, whatsapp:?string, ticket_holders:array<int, string>}  $buyer
      */
     public function createAddon(Order $induk, TicketType $addon, array $buyer, int $jumlah = 1): Order
     {
         if ($jumlah < 1) {
             throw ValidationException::withMessages(['jumlah' => 'Jumlah addon tidak valid.']);
         }
+
+        $holderNames = array_values(array_map(
+            static fn ($name) => is_string($name) ? trim($name) : '',
+            $buyer['ticket_holders'] ?? [],
+        ));
+        if (count($holderNames) !== $jumlah || in_array('', $holderNames, true)) {
+            throw ValidationException::withMessages([
+                'ticket_holders' => 'Isi nama untuk setiap peserta tambahan.',
+            ]);
+        }
+        $buyer['ticket_holders'] = $holderNames;
 
         return DB::transaction(function () use ($induk, $addon, $buyer, $jumlah) {
             $induk = Order::query()->whereKey($induk->id)->lockForUpdate()->firstOrFail();
@@ -681,6 +719,7 @@ class OrderService
                 'nama_pembeli' => $buyer['nama'],
                 'email' => $buyer['email'] ?? $induk->email,
                 'whatsapp' => $buyer['whatsapp'] ?? $induk->whatsapp,
+                'form_data' => ['ticket_holders' => [$addon->id => $buyer['ticket_holders']]],
                 'subtotal' => $total,
                 'diskon' => 0,
                 'total_harga' => $total,

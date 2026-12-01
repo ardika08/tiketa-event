@@ -104,6 +104,8 @@ class AddonOrderController extends Controller
             'ticket_type_id' => ['required', 'integer'],
             'jumlah' => ['nullable', 'integer', 'min:1'],
             'nama' => ['required', 'string', 'max:120'],
+            'ticket_holders' => ['required', 'array', 'min:1'],
+            'ticket_holders.*' => ['required', 'string', 'max:120'],
             'email' => ['nullable', 'email'],
             'whatsapp' => ['nullable', 'string', 'max:30'],
         ]);
@@ -131,6 +133,7 @@ class AddonOrderController extends Controller
             'nama' => $data['nama'],
             'email' => $induk->email,
             'whatsapp' => $induk->whatsapp,
+            'ticket_holders' => $data['ticket_holders'],
         ], (int) ($data['jumlah'] ?? 1));
 
         if ((float) $order->total_harga <= 0) {

@@ -15,14 +15,15 @@ import { isHostedProvider, paymentProviderLabel } from '../../lib/paymentProvide
  *
  * Alur dua langkah supaya pembeli tahu kodenya sah SEBELUM membayar:
  *   1. Masukkan kode pesanan → tampil nama event + pilihan addon.
- *   2. Isi nama pemegang tiket → pesanan addon dibuat & tiket langsung terbit.
+ *   2. Isi nama tiap peserta tambahan → pesanan addon menunggu pembayaran;
+ *      tiket/QR tiap peserta terbit setelah pembayaran dikonfirmasi.
  */
 export default function Addon() {
   const [kode, setKode] = useState('')
   const [induk, setInduk] = useState(null)
   const [pilihan, setPilihan] = useState(null)
-  const [nama, setNama] = useState('')
   const [jumlah, setJumlah] = useState(1)
+  const [participantNames, setParticipantNames] = useState([''])
   const [pendingOrder, setPendingOrder] = useState(null)
   const [payError, setPayError] = useState('')
   const [payLoading, setPayLoading] = useState(false)
@@ -45,6 +46,7 @@ export default function Addon() {
       setInduk(res.data)
       setPilihan(res.data.addons[0]?.id ?? null)
       setJumlah(1)
+      setParticipantNames([''])
     } catch (err) {
       setInduk(null)
       setError(err?.errors?.kode_order?.[0] || err?.message || 'Kode pesanan tidak valid.')
@@ -55,8 +57,8 @@ export default function Addon() {
 
   const beli = async (e) => {
     e.preventDefault()
-    if (!nama.trim()) {
-      setError('Isi nama pemegang tiket addon.')
+    if (participantNames.length !== jumlah || participantNames.some((name) => !String(name || '').trim())) {
+      setError('Isi nama untuk setiap peserta tambahan.')
       return
     }
     if (!pilihan) {
@@ -70,12 +72,13 @@ export default function Addon() {
         kode_order: induk.kode_order,
         ticket_type_id: pilihan,
         jumlah,
-        nama: nama.trim(),
+        nama: induk.nama_pembeli,
+        ticket_holders: participantNames.map((name) => name.trim()),
       })
       if (res.data.status === 'lunas') setSelesai(res.data)
       else setPendingOrder(res.data)
     } catch (err) {
-      setError(err?.errors?.jumlah?.[0] || err?.errors?.ticket_type_id?.[0] || err?.message || 'Gagal membuat pesanan addon.')
+      setError(err?.errors?.jumlah?.[0] || err?.errors?.ticket_holders?.[0] || err?.errors?.ticket_type_id?.[0] || err?.message || 'Gagal membuat pesanan addon.')
     } finally {
       setBeliLoading(false)
     }
@@ -107,6 +110,17 @@ export default function Addon() {
   }
 
   const addonTerpilih = induk?.addons?.find((a) => Number(a.id) === Number(pilihan))
+  const ubahJumlah = (value) => {
+    const maks = Math.max(1, Number(addonTerpilih?.jumlah_maks) || 1)
+    const next = Math.max(1, Math.min(maks, Math.floor(Number(value) || 1)))
+    setJumlah(next)
+    setParticipantNames((current) => Array.from({ length: next }, (_, index) => current[index] || ''))
+  }
+  const ubahNamaPeserta = (index, value) => setParticipantNames((current) => {
+    const next = [...current]
+    next[index] = value
+    return next
+  })
 
   // ── Pesanan dibuat, menunggu pembayaran melalui gateway ──────────────
   if (pendingOrder) {
@@ -149,7 +163,9 @@ export default function Addon() {
             <p className="text-xs uppercase tracking-wide text-slate-400">Kode pesanan addon</p>
             <p className="font-mono text-base font-bold text-slate-900">{selesai.kode_order}</p>
             <p className="mt-2 text-xs uppercase tracking-wide text-slate-400">Pemegang tiket</p>
-            <p className="font-semibold text-slate-800">{selesai.buyer?.nama || selesai.nama_pembeli || nama}</p>
+            <p className="font-semibold text-slate-800">
+              {(selesai.tickets || []).map((ticket) => ticket.nama_pemegang).filter(Boolean).join(', ') || selesai.buyer?.nama || selesai.nama_pembeli || induk?.nama_pembeli}
+            </p>
             <p className="mt-2 text-xs uppercase tracking-wide text-slate-400">Total</p>
             <p className="font-bold text-slate-900">{formatRupiah(selesai.total_harga)}</p>
           </div>
@@ -225,7 +241,7 @@ export default function Addon() {
               className="mt-3 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-700"
               onClick={() => {
                 setInduk(null)
-                setNama('')
+                setParticipantNames([''])
                 setError('')
               }}
             >
@@ -251,7 +267,7 @@ export default function Addon() {
                           name="addon"
                           className="h-4 w-4"
                           checked={Number(pilihan) === Number(a.id)}
-                          onChange={() => { setPilihan(a.id); setJumlah(1) }}
+                          onChange={() => { setPilihan(a.id); setJumlah(1); setParticipantNames(['']); setError('') }}
                         />
                         <span>
                           <span className="block text-sm font-semibold text-slate-800">{a.nama_tiket}</span>
@@ -266,23 +282,28 @@ export default function Addon() {
                 </div>
               </div>
 
-              <Field label="Jumlah addon">
+              <Field label="Jumlah peserta tambahan">
                 <Input
                   type="number"
                   min="1"
                   max={addonTerpilih?.jumlah_maks || 1}
                   value={jumlah}
-                  onChange={(e) => setJumlah(Math.max(1, Math.min(Number(addonTerpilih?.jumlah_maks) || 1, Number(e.target.value) || 1)))}
+                  onChange={(e) => ubahJumlah(e.target.value)}
                 />
               </Field>
 
-              <Field label="Nama Pemegang Tiket Addon" error={error}>
-                <Input
-                  value={nama}
-                  onChange={(e) => setNama(e.target.value)}
-                  placeholder="Nama pasangan / anggota keluarga"
-                />
-              </Field>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {participantNames.map((name, index) => (
+                  <Field key={index} label={`Nama peserta tambahan ${index + 1}`} required error={error && !name.trim() ? error : undefined}>
+                    <Input
+                      value={name}
+                      onChange={(e) => ubahNamaPeserta(index, e.target.value)}
+                      placeholder="Nama sesuai identitas"
+                      maxLength={120}
+                    />
+                  </Field>
+                ))}
+              </div>
 
               {addonTerpilih && (
                 <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-sm">
