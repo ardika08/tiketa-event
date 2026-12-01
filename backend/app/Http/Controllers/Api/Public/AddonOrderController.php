@@ -41,7 +41,7 @@ class AddonOrderController extends Controller
 
         if (! $induk) {
             throw ValidationException::withMessages([
-                'kode_order' => 'Kode pesanan tidak memenuhi syarat addon: harus lunas dan memiliki total lebih dari Rp 0.',
+                'kode_order' => 'Masukkan kode pesanan tiket utama berbayar yang sudah lunas untuk membeli addon.',
             ]);
         }
 
@@ -114,7 +114,7 @@ class AddonOrderController extends Controller
 
         if (! $induk) {
             throw ValidationException::withMessages([
-                'kode_order' => 'Kode pesanan tidak memenuhi syarat addon: harus lunas dan memiliki total lebih dari Rp 0.',
+                'kode_order' => 'Masukkan kode pesanan tiket utama berbayar yang sudah lunas untuk membeli addon.',
             ]);
         }
 

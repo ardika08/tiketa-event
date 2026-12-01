@@ -369,6 +369,7 @@ class AddonTicketTest extends TestCase
         $this->assertSame(OrderStatus::PAID, $orderGratis->status);
         $this->assertSame(0.0, (float) $orderGratis->total_harga);
         $this->assertSame(0, app(OrderService::class)->maxAddonQuantityForOrder($orderGratis, $tiketAddon));
+        $pesanSyaratAddon = 'Masukkan kode pesanan tiket utama berbayar yang sudah lunas untuk membeli addon.';
 
         $this->postJson('/api/addons', [
             'kode_order' => $kodeGratis,
@@ -376,11 +377,14 @@ class AddonTicketTest extends TestCase
             'jumlah' => 1,
             'nama' => 'Budi',
             'ticket_holders' => ['Dewi'],
-        ])->assertStatus(422)->assertJsonValidationErrors('kode_order');
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors('kode_order')
+            ->assertJsonPath('errors.kode_order.0', $pesanSyaratAddon);
 
         $this->postJson('/api/addons/validate', ['kode_order' => $kodeGratis])
             ->assertStatus(422)
-            ->assertJsonValidationErrors('kode_order');
+            ->assertJsonValidationErrors('kode_order')
+            ->assertJsonPath('errors.kode_order.0', $pesanSyaratAddon);
 
         $this->assertSame(0, $orderGratis->addonOrders()->count());
         $this->assertSame(10, $tiketAddon->fresh()->sisa_kuota);
