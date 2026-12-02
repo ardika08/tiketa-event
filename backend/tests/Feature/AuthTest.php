@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\UserStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\Concerns\InteractsWithNontix;
@@ -37,6 +38,17 @@ class AuthTest extends TestCase
             'email' => $user->email,
             'password' => 'salah',
         ])->assertStatus(422);
+    }
+
+    public function test_nonaktif_user_tidak_bisa_login(): void
+    {
+        [$user] = $this->createPartner();
+        $user->update(['status' => UserStatus::INACTIVE]);
+
+        $this->postJson('/api/auth/login', [
+            'email' => $user->email,
+            'password' => 'demo123',
+        ])->assertUnprocessable()->assertJsonValidationErrors('email');
     }
 
     public function test_guest_cannot_access_protected_routes(): void

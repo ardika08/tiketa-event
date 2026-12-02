@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\Partner\ReportController as PartnerReportController
 use App\Http\Controllers\Api\Partner\ScanController;
 use App\Http\Controllers\Api\Partner\SeatPlanController;
 use App\Http\Controllers\Api\Partner\StaffController;
+use App\Http\Controllers\Api\Partner\StaffPortalController;
 use App\Http\Controllers\Api\Partner\TicketTypeController;
 use App\Http\Controllers\Api\Partner\UploadController;
 use App\Http\Controllers\Api\Partner\VoucherController as PartnerVoucherController;
@@ -171,10 +172,15 @@ Route::middleware(['auth:sanctum', 'sesi.idle'])->group(function () {
     | Staff (check-in di pintu masuk)
     |----------------------------------------------------------------------
     */
+    Route::middleware('role:staff')->prefix('staff')->group(function () {
+        Route::get('/events', [StaffPortalController::class, 'events']);
+        Route::get('/dashboard', [StaffPortalController::class, 'dashboard']);
+        Route::get('/history', [StaffPortalController::class, 'attendance']);
+    });
+
     Route::middleware('role:staff,partner')->prefix('staff')->group(function () {
         Route::get('/scan/sessions/{event}', [ScanController::class, 'sessions']);
         Route::post('/scan', [ScanController::class, 'scan']);
-        Route::get('/attendance', [ScanController::class, 'attendance']);
     });
 
     /*

@@ -20,6 +20,12 @@ import Help from './pages/public/Help'
 import NotFound from './pages/public/NotFound'
 
 import { PartnerLogin, PartnerRegister, AdminLogin } from './pages/auth/AuthPages'
+import StaffLogin from './pages/auth/StaffLogin'
+import StaffLayout from './layouts/StaffLayout'
+import StaffDashboard from './pages/staff/StaffDashboard'
+import StaffScan from './pages/staff/StaffScan'
+import StaffHistory from './pages/staff/StaffHistory'
+import StaffProfile from './pages/staff/StaffProfile'
 
 import Analytics from './pages/partner/Analytics'
 import Buyers from './pages/partner/Buyers'
@@ -50,7 +56,7 @@ import AdminSettings from './pages/admin/AdminSettings'
 
 function ProtectedRoute({ role, children }) {
   const { user } = useAuth()
-  if (!user) return <Navigate to={role === 'admin' ? '/admin/masuk' : '/partner/masuk'} replace />
+  if (!user) return <Navigate to={role === 'admin' ? '/admin/masuk' : role === 'staff' ? '/staff/masuk' : '/partner/masuk'} replace />
   if (user.peran !== role) return <Navigate to="/" replace />
   return children
 }
@@ -79,6 +85,21 @@ export default function App() {
             <Route path="/partner/masuk" element={<PartnerLogin />} />
             <Route path="/partner/daftar" element={<PartnerRegister />} />
             <Route path="/admin/masuk" element={<AdminLogin />} />
+            <Route path="/staff/masuk" element={<StaffLogin />} />
+
+            <Route
+              path="/staff"
+              element={
+                <ProtectedRoute role="staff">
+                  <StaffLayout />
+                </ProtectedRoute>
+              }
+            >
+              <Route index element={<StaffDashboard />} />
+              <Route path="scan" element={<StaffScan />} />
+              <Route path="riwayat" element={<StaffHistory />} />
+              <Route path="profil" element={<StaffProfile />} />
+            </Route>
 
             <Route
               path="/partner"

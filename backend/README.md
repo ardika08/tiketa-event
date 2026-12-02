@@ -132,12 +132,14 @@ POST /api/partner/scan                    # {event_id,session_id,kode_qr,gate_id
 GET  /api/partner/attendance              # ?event_id=&session_id=
 ```
 
-## Endpoint Staff (role: staff/partner)
+## Endpoint Portal Staff (role: staff)
 
 ```
+GET  /api/staff/events
+GET  /api/staff/dashboard                  # ?event_id=&session_id=
 GET  /api/staff/scan/sessions/{event}
-POST /api/staff/scan
-GET  /api/staff/attendance
+POST /api/staff/scan                       # {event_id,session_id,kode_qr}; staff/gate berasal dari akun login
+GET  /api/staff/history                    # ?event_id=&session_id=&date=&gate_id=&staff_id=
 ```
 
 ## Endpoint Admin Platform (role: admin_platform)

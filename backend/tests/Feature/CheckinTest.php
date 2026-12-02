@@ -2,10 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Enums\Role;
+use App\Enums\UserStatus;
 use App\Models\Checkin;
 use App\Models\Gate;
 use App\Models\Order;
 use App\Models\Staff;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Queue;
@@ -565,6 +568,76 @@ class CheckinTest extends TestCase
 
         $this->assertSame('Siti', $riwayat['staff']['nama']);
         $this->assertSame('Gate Utama', $riwayat['gate']['nama_gate']);
+    }
+
+    public function test_login_staff_selalu_dicatat_dengan_identitas_dan_gate_akunnya(): void
+    {
+        Queue::fake();
+        [$partner, $organizer] = $this->createPartner();
+        $event = $this->createEvent($organizer);
+        $gate = Gate::create(['organizer_id' => $organizer->id, 'nama_gate' => 'Gate Staff']);
+        $staffUser = User::create([
+            'nama' => 'Rina', 'email' => 'rina.staff@mail.com', 'password' => 'sementara123',
+            'peran' => Role::STAFF, 'organizer_id' => $organizer->id, 'status' => 'aktif',
+        ]);
+        $staff = Staff::create([
+            'organizer_id' => $organizer->id, 'user_id' => $staffUser->id,
+            'gate_id' => $gate->id, 'nama' => 'Rina', 'email' => $staffUser->email,
+        ]);
+        $staffLain = Staff::create([
+            'organizer_id' => $organizer->id, 'nama' => 'Petugas Lain',
+        ]);
+        $ticketType = $this->createTicketType($event, ['harga' => 0]);
+        $code = $this->postJson('/api/orders', [
+            'event_id' => $event->id, 'nama' => 'Tamu', 'email' => 'tamu@mail.com', 'whatsapp' => '08123456789',
+            'items' => [['ticket_type_id' => $ticketType->id, 'jumlah' => 1]],
+        ])->assertCreated()->json('data.kode_order');
+        $this->getJson("/api/payments/{$code}/fake")->assertOk();
+        $pass = Order::where('kode_order', $code)->firstOrFail()->tickets->first()->passes->first();
+
+        Sanctum::actingAs($staffUser);
+        $this->postJson('/api/staff/scan', [
+            'event_id' => $event->id, 'kode_qr' => $pass->kode_qr,
+            // Client tidak boleh memalsukan identitas staff atau gate.
+            'staff_id' => $staffLain->id,
+        ])->assertOk()->assertJsonPath('status', 'valid');
+
+        $checkin = Checkin::where('kode_qr', $pass->kode_qr)->firstOrFail();
+        $this->assertSame($staff->id, $checkin->staff_id);
+        $this->assertSame($gate->id, $checkin->gate_id);
+    }
+
+    public function test_staff_nonaktif_ditolak_dari_portal_dan_scan_meski_token_lama(): void
+    {
+        Queue::fake();
+        [, $organizer] = $this->createPartner();
+        $event = $this->createEvent($organizer);
+        $gate = Gate::create(['organizer_id' => $organizer->id, 'event_id' => $event->id, 'nama_gate' => 'Gate Staff']);
+        $staffUser = User::create([
+            'nama' => 'Rina', 'email' => 'rina.inactive@example.test', 'password' => 'sementara123',
+            'peran' => Role::STAFF, 'organizer_id' => $organizer->id, 'status' => UserStatus::ACTIVE,
+        ]);
+        Staff::create([
+            'organizer_id' => $organizer->id, 'user_id' => $staffUser->id,
+            'gate_id' => $gate->id, 'nama' => 'Rina', 'email' => $staffUser->email,
+        ]);
+        $ticketType = $this->createTicketType($event, ['harga' => 0]);
+        $code = $this->postJson('/api/orders', [
+            'event_id' => $event->id, 'nama' => 'Tamu', 'email' => 'tamu.inactive@example.test', 'whatsapp' => '08123456789',
+            'items' => [['ticket_type_id' => $ticketType->id, 'jumlah' => 1]],
+        ])->assertCreated()->json('data.kode_order');
+        $this->getJson("/api/payments/{$code}/fake")->assertOk();
+        $pass = Order::where('kode_order', $code)->firstOrFail()->tickets->first()->passes->first();
+        $token = $staffUser->createToken('staff-session')->plainTextToken;
+
+        User::whereKey($staffUser->id)->update(['status' => UserStatus::INACTIVE]);
+
+        $this->withToken($token)->getJson('/api/staff/events')->assertForbidden();
+        $this->withToken($token)->postJson('/api/staff/scan', [
+            'event_id' => $event->id,
+            'kode_qr' => $pass->kode_qr,
+        ])->assertForbidden();
+        $this->assertDatabaseMissing('checkins', ['ticket_pass_id' => $pass->id]);
     }
 
     public function test_petugas_milik_organizer_lain_ditolak(): void

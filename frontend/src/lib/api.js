@@ -241,6 +241,14 @@ export const publicApi = {
   gateways: () => api.get('/payments/gateways', { auth: false }),
 }
 
+export const staffApi = {
+  events: () => api.get('/staff/events'),
+  dashboard: (params) => api.get(`/staff/dashboard${query(params)}`),
+  sessions: (eventId) => api.get(`/staff/scan/sessions/${eventId}`),
+  scan: (payload) => api.post('/staff/scan', payload),
+  history: (params) => api.get(`/staff/history${query(params)}`),
+}
+
 export const partnerApi = {
   events: () => api.get('/partner/events'),
   event: (id) => api.get(`/partner/events/${id}`),

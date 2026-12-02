@@ -17,6 +17,8 @@ const EMPTY_FORM = {
   peran: 'Scanner',
   gate_id: '',
   status: 'aktif',
+  buat_akun: true,
+  password: '',
 }
 
 export default function MasterStaff() {
@@ -37,6 +39,11 @@ export default function MasterStaff() {
   const [deleting, setDeleting] = useState(false)
 
   const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }))
+  const closeModal = () => {
+    setModalOpen(false)
+    setForm((prev) => ({ ...prev, password: '' }))
+    setFormError('')
+  }
 
   const openCreate = () => {
     setModalMode('create')
@@ -70,11 +77,25 @@ export default function MasterStaff() {
       return
     }
 
+    if (modalMode === 'create' && form.buat_akun && !form.gate_id) {
+      setFormError('Pilih gate untuk membatasi akses petugas sebelum membuat akun login.')
+      return
+    }
+    if (modalMode === 'create' && form.buat_akun && !form.email.trim()) {
+      setFormError('Email wajib diisi untuk membuat akun login.')
+      return
+    }
+    if (modalMode === 'create' && form.buat_akun && form.password.length < 8) {
+      setFormError('Kata sandi sementara minimal 8 karakter.')
+      return
+    }
+
     const payload = {
       nama: form.nama.trim(),
       email: form.email.trim() || null,
       peran: form.peran || null,
       gate_id: form.gate_id ? Number(form.gate_id) : null,
+      ...(modalMode === 'create' ? { buat_akun: form.buat_akun, password: form.buat_akun ? form.password : null } : {}),
     }
 
     setSaving(true)
@@ -85,6 +106,7 @@ export default function MasterStaff() {
         await partnerApi.updateStaff(editingId, { ...payload, status: form.status })
       }
       setModalOpen(false)
+      setForm(EMPTY_FORM)
       reload()
     } catch (err) {
       // ApiError membawa .errors dan .message langsung (lihat lib/api.js),
@@ -187,11 +209,11 @@ export default function MasterStaff() {
 
       <Modal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={closeModal}
         title={modalMode === 'create' ? 'Tambah staff' : 'Kelola staff'}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setModalOpen(false)} disabled={saving}>Batal</Button>
+            <Button variant="secondary" onClick={closeModal} disabled={saving}>Batal</Button>
             <Button onClick={handleSubmit} disabled={saving}>
               {saving ? 'Menyimpan…' : 'Simpan'}
             </Button>
@@ -215,17 +237,21 @@ export default function MasterStaff() {
             />
           </Field>
 
-          <Field
-            label="Email"
-            hint="Untuk catatan pembagian tugas. Petugas belum bisa login sendiri di versi ini."
-          >
-            <Input
-              type="email"
-              value={form.email}
-              onChange={(e) => setField('email', e.target.value)}
-              placeholder="Opsional"
-            />
+          <Field label="Email" hint={modalMode === 'create' && form.buat_akun ? 'Email ini menjadi nama pengguna untuk portal petugas.' : 'Email untuk kontak dan catatan tugas.'}>
+            <Input type="email" value={form.email} onChange={(e) => setField('email', e.target.value)} placeholder="nama@contoh.com" autoComplete="off" />
           </Field>
+
+          {modalMode === 'create' && (
+            <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+              <label className="flex items-start gap-3 text-sm">
+                <input type="checkbox" checked={form.buat_akun} onChange={(e) => setField('buat_akun', e.target.checked)} className="mt-1" />
+                <span><strong>Buat akun login portal staff</strong><span className="mt-1 block text-xs text-slate-500">Petugas mendapat akun sendiri; catatan check-in dapat ditelusuri ke petugas yang login.</span></span>
+              </label>
+              {form.buat_akun && <Field label="Kata sandi sementara" required hint="Minimal 8 karakter. Sampaikan langsung kepada petugas, bukan melalui grup. Tidak dapat dilihat lagi setelah disimpan.">
+                <Input type="password" value={form.password} onChange={(e) => setField('password', e.target.value)} autoComplete="new-password" minLength={8} />
+              </Field>}
+            </div>
+          )}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Peran">

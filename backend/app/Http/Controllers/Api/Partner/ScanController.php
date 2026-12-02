@@ -31,6 +31,9 @@ class ScanController extends PartnerController
     public function sessions(Request $request, Event $event)
     {
         $this->authorizeEvent($request, $event);
+        if ($request->user()->isStaff()) {
+            $this->requireLinkedStaff($request, $event);
+        }
 
         $sekarang = now();
 
@@ -271,8 +274,16 @@ class ScanController extends PartnerController
         $session = isset($data['session_id'])
             ? EventSession::where('event_id', $event->id)->find($data['session_id'])
             : null;
-        $gate = isset($data['gate_id']) ? Gate::find($data['gate_id']) : null;
-        $staff = isset($data['staff_id']) ? Staff::find($data['staff_id']) : null;
+
+        if ($request->user()->isStaff()) {
+            // Login staff memakai identitas akun sendiri. Jangan percaya staff_id
+            // atau gate_id dari browser: keduanya dapat dipalsukan oleh klien.
+            $staff = $this->requireLinkedStaff($request, $event);
+            $gate = $staff->gate;
+        } else {
+            $gate = isset($data['gate_id']) ? Gate::find($data['gate_id']) : null;
+            $staff = isset($data['staff_id']) ? Staff::find($data['staff_id']) : null;
+        }
 
         $result = $service->scan($event, $session, $data['kode_qr'], $gate, $staff);
 
@@ -396,5 +407,20 @@ class ScanController extends PartnerController
             'kategori' => $kategori,
             'checkins' => $checkins,
         ]);
+    }
+
+    private function requireLinkedStaff(Request $request, Event $event): Staff
+    {
+        $staff = Staff::where('user_id', $request->user()->id)
+            ->where('organizer_id', $event->organizer_id)
+            ->where('status', 'aktif')
+            ->first();
+
+        abort_if(! $staff, 403, 'Akun petugas tidak aktif atau belum terhubung.');
+        abort_if(! $staff->gate, 403, 'Petugas belum ditugaskan ke gate.');
+        abort_if($staff->gate && $staff->gate->status->value !== 'aktif', 403, 'Gate petugas sedang nonaktif.');
+        abort_if($staff->gate?->event_id && $staff->gate->event_id !== $event->id, 403, 'Event ini tidak ditugaskan ke gate petugas.');
+
+        return $staff;
     }
 }
