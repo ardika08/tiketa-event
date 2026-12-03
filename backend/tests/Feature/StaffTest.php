@@ -97,12 +97,14 @@ class StaffTest extends TestCase
 
     public function test_email_milik_akun_lain_tidak_bisa_dijadikan_akun_staff(): void
     {
-        $this->actingPartner();
+        [, $organizer] = $this->actingPartner();
+        $gate = $this->buatGate($organizer);
         $admin = $this->createAdmin();
 
         $this->postJson('/api/partner/staffs', [
             'nama' => 'Penyusup',
             'email' => $admin->email,
+            'gate_id' => $gate->id,
             'buat_akun' => true,
             'password' => 'rahasia123',
         ])->assertStatus(422)->assertJsonValidationErrors('email');
@@ -113,13 +115,38 @@ class StaffTest extends TestCase
         $this->assertNull($admin->fresh()->organizer_id);
     }
 
-    public function test_ubah_email_dan_status_staff_ikut_ke_akun_login(): void
+    public function test_email_wajib_diisi_saat_membuat_akun_staff(): void
     {
         $this->actingPartner();
+
+        $this->postJson('/api/partner/staffs', [
+            'nama' => 'Tanpa Email',
+            'buat_akun' => true,
+            'password' => 'rahasia123',
+        ])->assertUnprocessable()->assertJsonValidationErrors('email');
+    }
+
+    public function test_gate_wajib_diberikan_saat_membuat_akun_staff(): void
+    {
+        $this->actingPartner();
+
+        $this->postJson('/api/partner/staffs', [
+            'nama' => 'Tanpa Gate',
+            'email' => 'tanpa.gate@example.test',
+            'buat_akun' => true,
+            'password' => 'rahasia123',
+        ])->assertUnprocessable()->assertJsonValidationErrors('gate_id');
+    }
+
+    public function test_ubah_email_dan_status_staff_ikut_ke_akun_login(): void
+    {
+        [, $organizer] = $this->actingPartner();
+        $gate = $this->buatGate($organizer);
 
         $id = $this->postJson('/api/partner/staffs', [
             'nama' => 'Siti',
             'email' => 'siti@mail.com',
+            'gate_id' => $gate->id,
             'buat_akun' => true,
             'password' => 'rahasia123',
         ])->assertCreated()->json('data.id');
@@ -143,11 +170,13 @@ class StaffTest extends TestCase
 
     public function test_hapus_staff_menonaktifkan_akun_login_bukan_menghapusnya(): void
     {
-        $this->actingPartner();
+        [, $organizer] = $this->actingPartner();
+        $gate = $this->buatGate($organizer);
 
         $id = $this->postJson('/api/partner/staffs', [
             'nama' => 'Siti',
             'email' => 'siti@mail.com',
+            'gate_id' => $gate->id,
             'buat_akun' => true,
             'password' => 'rahasia123',
         ])->assertCreated()->json('data.id');

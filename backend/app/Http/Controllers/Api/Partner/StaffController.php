@@ -30,15 +30,16 @@ class StaffController extends PartnerController
 
         $data = $request->validate([
             'nama' => ['required', 'string', 'max:120'],
-            'email' => ['nullable', 'email', 'max:150'],
+            'email' => ['nullable', 'required_if:buat_akun,true', 'email', 'max:150'],
             'peran' => ['nullable', 'string', 'max:60'],
-            // Gate WAJIB milik organizer ini. Sebelumnya cukup exists:gates,id
-            // sehingga partner bisa menugaskan staff ke gate milik partner lain.
-            'gate_id' => ['nullable', Rule::exists('gates', 'id')->where('organizer_id', $organizerId)],
+            // Gate WAJIB milik organizer ini. Akun portal tanpa penugasan tidak bisa masuk.
+            'gate_id' => ['nullable', 'required_if:buat_akun,true', Rule::exists('gates', 'id')->where('organizer_id', $organizerId)],
             'buat_akun' => ['nullable', 'boolean'],
             'password' => ['nullable', 'string', 'min:8', 'required_if:buat_akun,true'],
         ], [
             'gate_id.exists' => 'Gate itu bukan milikmu.',
+            'email.required_if' => 'Email wajib diisi untuk membuat akun login.',
+            'gate_id.required_if' => 'Pilih gate untuk membatasi akses petugas sebelum membuat akun login.',
             'password.required_if' => 'Password wajib diisi kalau membuat akun login.',
         ]);
 

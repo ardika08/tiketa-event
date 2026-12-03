@@ -185,6 +185,7 @@ class ManualCheckinWindowTest extends TestCase
         Sanctum::actingAs($staff);
         $this->putJson($url, $data)->assertForbidden();
         $this->putJson("/api/staff/scan/sessions/{$event->id}/jadwal", $data)->assertNotFound();
-        $this->getJson("/api/staff/scan/sessions/{$event->id}")->assertOk()->assertJsonPath('jadwal_checkin.0.checkin_mulai', null);
+        // Akun staff tanpa Staff record tertaut tidak boleh memakai portal/scanner.
+        $this->getJson("/api/staff/scan/sessions/{$event->id}")->assertForbidden();
     }
 }

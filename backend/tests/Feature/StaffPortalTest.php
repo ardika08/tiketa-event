@@ -74,6 +74,7 @@ class StaffPortalTest extends TestCase
 
         $this->assertContains($eventA->id, $ids);
         $this->assertNotContains($eventB->id, $ids);
+        $this->getJson('/api/staff/scan/sessions/'.$eventA->id)->assertOk();
         $this->getJson('/api/staff/dashboard?event_id='.$eventB->id)->assertForbidden();
         $this->getJson('/api/staff/scan/sessions/'.$eventB->id)->assertForbidden();
     }
