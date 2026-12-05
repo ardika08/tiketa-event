@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { Button, Card, Input, Select } from './ui'
 import { partnerApi } from '../lib/api'
+import { defaultCheckinSessionId, persistedCheckinScheduleMatches } from '../lib/checkinSchedule'
 
 const wib = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' })
 const timeLabel = (value) => value ? `${wib.format(new Date(value))} WIB` : '—'
 
-export default function CheckinSchedule({ eventId, sessions, schedules, reload }) {
-  const [sessionId, setSessionId] = useState('')
+export default function CheckinSchedule({ eventId, sessions, schedules, reload, activeSessionId }) {
+  const [sessionId, setSessionId] = useState(() => String(defaultCheckinSessionId(activeSessionId, sessions)))
   const [ticketId, setTicketId] = useState('')
   const [edit, setEdit] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -30,13 +31,24 @@ export default function CheckinSchedule({ eventId, sessions, schedules, reload }
     setSaving(true)
     setStatus(null)
     try {
+      const expected = {
+        sessionId: session.id,
+        ticketTypeId: ticket.ticket_type_id,
+        start: draft.manual ? draft.start : null,
+        end: draft.manual ? draft.end : null,
+      }
       await partnerApi.updateCheckinSchedule(eventId, {
-        session_id: session.id, ticket_type_id: ticket.ticket_type_id,
-        checkin_mulai: draft.manual ? draft.start : null, checkin_selesai: draft.manual ? draft.end : null,
+        session_id: expected.sessionId, ticket_type_id: expected.ticketTypeId,
+        checkin_mulai: expected.start, checkin_selesai: expected.end,
       })
       const refreshed = await reload()
-      if (refreshed) setEdit(null)
-      setStatus({ error: !refreshed, text: refreshed ? 'Jadwal check-in tersimpan.' : 'Jadwal tersimpan, tapi tampilan belum diperbarui. Muat ulang halaman.' })
+      const confirmed = persistedCheckinScheduleMatches(refreshed?.jadwal_checkin, expected)
+      if (confirmed) {
+        setEdit(null)
+        setStatus({ error: false, text: 'Jadwal tersimpan dan akan dipakai otomatis oleh scanner pada jam yang ditentukan.' })
+      } else {
+        setStatus({ error: true, text: 'Server menerima penyimpanan, tetapi nilai terbaru belum cocok saat dibaca ulang. Jadwal belum terkonfirmasi; coba muat ulang.' })
+      }
     } catch (err) {
       setStatus({ error: true, text: err.message || 'Jadwal belum tersimpan. Coba lagi.' })
     } finally {
@@ -76,7 +88,7 @@ export default function CheckinSchedule({ eventId, sessions, schedules, reload }
                 </label>
               </div>
             ) : session && <p className="text-sm text-slate-600">Belum ada jenis tiket untuk sesi ini.</p>}
-            {session && <p className="rounded-lg bg-brand-50 p-3 text-sm text-slate-700">Jadwal acara: <strong>{timeLabel(session.tanggal_mulai)} – {timeLabel(session.tanggal_selesai)}</strong>. Pengaturan ini tidak mengubah jadwal acara atau penjualan tiket.</p>}
+            {session && <p className="rounded-lg bg-brand-50 p-3 text-sm text-slate-700">Aturan ini khusus untuk <strong>{session.label} · {session.nama_session}</strong> dan jenis tiket yang dipilih. Setelah tersimpan, scanner mengikuti jam ini otomatis. Jadwal manual berlaku tepat sesuai jam yang diatur; jadwal bawaan mengikuti jam tiket dan kebijakan buka lebih awal. Jadwal acara: <strong>{timeLabel(session.tanggal_mulai)} – {timeLabel(session.tanggal_selesai)}</strong>.</p>}
             {ticket && draft.manual && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid min-w-0 gap-1.5 text-sm font-semibold text-slate-700">

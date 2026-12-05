@@ -213,7 +213,7 @@ export default function Scan() {
       />
 
       {eventId && Array.isArray(sessionsData?.jadwal_checkin) && (
-        <CheckinSchedule key={eventId} eventId={eventId} sessions={sessions} schedules={sessionsData.jadwal_checkin} reload={reload} />
+        <CheckinSchedule key={eventId} eventId={eventId} sessions={sessions} schedules={sessionsData.jadwal_checkin} reload={reload} activeSessionId={sesiAktifId} />
       )}
 
       <Card className="mb-6 p-4">
@@ -295,7 +295,7 @@ export default function Scan() {
               <Timer size={16} className="text-brand-600" />
               <p className="text-sm font-bold text-slate-900">Jadwal Masuk per Kategori</p>
               <span className="text-xs text-slate-400">
-                {kategori.length} kategori · 1 gerbang · jam server WIB
+                {activeSession ? `${activeSession.label} · ${activeSession.nama_session} · ` : ''}{kategori.length} kategori · 1 gerbang · jam server WIB
               </span>
             </div>
             {bukaLebihAwal > 0 && (
