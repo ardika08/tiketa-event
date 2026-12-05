@@ -187,14 +187,14 @@ export default function Attendance() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-sm">
+            <table className="w-full min-w-[820px] text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-400">
                   <th className="px-5 py-3 font-semibold">Kategori</th>
-                  <th className="px-5 py-3 text-right font-semibold">Total Tiket</th>
-                  <th className="px-5 py-3 text-right font-semibold">Sudah Hadir</th>
-                  <th className="px-5 py-3 text-right font-semibold">Belum Hadir</th>
-                  <th className="px-5 py-3 font-semibold">Kehadiran</th>
+                  <th className="whitespace-nowrap px-5 py-3 text-right font-semibold">Total Tiket</th>
+                  <th className="whitespace-nowrap px-5 py-3 text-right font-semibold">Sudah Hadir</th>
+                  <th className="whitespace-nowrap px-5 py-3 text-right font-semibold">Belum Hadir</th>
+                  <th className="whitespace-nowrap px-5 py-3 font-semibold">Kehadiran</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -203,16 +203,16 @@ export default function Attendance() {
                   return (
                     <tr key={k.id} className="hover:bg-slate-50">
                       <td className="px-5 py-3 font-medium text-slate-800">{k.nama_tiket}</td>
-                      <td className="px-5 py-3 text-right tabular-nums text-slate-600">
+                      <td className="whitespace-nowrap px-5 py-3 text-right tabular-nums text-slate-600">
                         {(k.total_pass || 0).toLocaleString('id-ID')}
                       </td>
-                      <td className="px-5 py-3 text-right tabular-nums font-semibold text-emerald-600">
+                      <td className="whitespace-nowrap px-5 py-3 text-right tabular-nums font-semibold text-emerald-600">
                         {(k.total_hadir || 0).toLocaleString('id-ID')}
                       </td>
-                      <td className="px-5 py-3 text-right tabular-nums text-slate-500">
+                      <td className="whitespace-nowrap px-5 py-3 text-right tabular-nums text-slate-500">
                         {belum.toLocaleString('id-ID')}
                       </td>
-                      <td className="px-5 py-3">
+                      <td className="whitespace-nowrap px-5 py-3">
                         <div className="flex items-center gap-2">
                           <div className="w-24 shrink-0">
                             <ProgressBar value={k.total_hadir || 0} max={k.total_pass || 1} />
@@ -229,11 +229,11 @@ export default function Attendance() {
               <tfoot>
                 <tr className="border-t border-slate-200 bg-slate-50 font-semibold text-slate-800">
                   <td className="px-5 py-3">Total</td>
-                  <td className="px-5 py-3 text-right tabular-nums">{totalKategoriPass.toLocaleString('id-ID')}</td>
-                  <td className="px-5 py-3 text-right tabular-nums text-emerald-700">
+                  <td className="whitespace-nowrap px-5 py-3 text-right tabular-nums">{totalKategoriPass.toLocaleString('id-ID')}</td>
+                  <td className="whitespace-nowrap px-5 py-3 text-right tabular-nums text-emerald-700">
                     {totalKategoriHadir.toLocaleString('id-ID')}
                   </td>
-                  <td className="px-5 py-3 text-right tabular-nums">
+                  <td className="whitespace-nowrap px-5 py-3 text-right tabular-nums">
                     {Math.max(0, totalKategoriPass - totalKategoriHadir).toLocaleString('id-ID')}
                   </td>
                   <td className="px-5 py-3 text-xs">
