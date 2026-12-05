@@ -125,4 +125,30 @@ echo "\nPendapatan lunas event sesudah: {$sesudah}\n";
 echo "Selisih: " . ($sesudah - $sebelum) . " (harus negatif / nol)\n";
 echo "Order tersisa: " . DB::table('orders')->where('kode_order', $kode)->count() . " (harus 0)\n";
 echo "Log check-in tersisa: " . DB::table('checkins')->where('nama_pemegang', $order->nama_pembeli)->count() . "\n";
-echo "Sisa kuota tipe tiket tidak diubah (kursi tetap dihitung terjual).\n";
+
+// Kursi duplikat dikembalikan ke sisa_kuota — satu kursi fisik, satu tercatat.
+// Dihitung dari item yang barusan dihapus, bukan mengulang hitung seluruh event,
+// supaya tipe tiket lain tidak ikut bergeser. Tetap dicatat ke ledger supaya
+// jejak mutasi kuota lengkap (aturan StockLedger: setiap perubahan wajib berjejak).
+$ticketTypeRepo = app(\App\Models\TicketType::class);
+foreach ($items as $item) {
+    $tt = $ticketTypeRepo->newQuery()->find($item->ticket_type_id);
+    if (! $tt) {
+        echo "  ! tipe tiket {$item->ticket_type_id} tidak ditemukan — kuota tidak dikembalikan\n";
+        continue;
+    }
+    $sisaLama = (int) $tt->sisa_kuota;
+    $sisaBaru = min((int) $tt->kuota, $sisaLama + (int) $item->jumlah);
+    if ($sisaBaru === $sisaLama) {
+        echo "  - {$tt->nama_tiket}: sisa tetap {$sisaBaru} (sudah di plafon kuota)\n";
+        continue;
+    }
+    $tt->update(['sisa_kuota' => $sisaBaru]);
+    \App\Support\StockLedger::record(
+        $tt,
+        $sisaBaru - $sisaLama,
+        \App\Support\StockLedger::RELEASE,
+        "hapus order duplikat {$order->kode_order}",
+    );
+    echo "  + {$tt->nama_tiket}: sisa_kuota {$sisaLama} -> {$sisaBaru}\n";
+}
