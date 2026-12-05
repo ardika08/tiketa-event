@@ -264,12 +264,12 @@ export default function Attendance() {
             <table className="w-full min-w-[61rem] table-fixed text-sm [overflow-wrap:anywhere]">
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-400">
-                  <th scope="col" className="w-44 px-3 py-3 font-semibold">Nama</th>
+                  <th scope="col" className="w-[18%] px-3 py-3 font-semibold">Nama</th>
                   <th scope="col" className="w-[8.5rem] px-3 py-3 font-semibold">Kode Tiket</th>
-                  <th scope="col" className="w-36 px-3 py-3 font-semibold">Sesi</th>
-                  <th scope="col" className="w-24 px-3 py-3 font-semibold">Gate</th>
-                  <th scope="col" className="w-28 px-3 py-3 font-semibold">Petugas</th>
-                  <th scope="col" className="w-44 px-3 py-3 font-semibold">Waktu Masuk</th>
+                  <th scope="col" className="w-[18%] px-3 py-3 font-semibold">Sesi</th>
+                  <th scope="col" className="w-[10%] px-3 py-3 font-semibold">Gate</th>
+                  <th scope="col" className="w-[11%] px-3 py-3 font-semibold">Petugas</th>
+                  <th scope="col" className="w-[18%] px-3 py-3 font-semibold">Waktu Masuk</th>
                   <th scope="col" className="px-3 py-3 font-semibold">Status</th>
                 </tr>
               </thead>
