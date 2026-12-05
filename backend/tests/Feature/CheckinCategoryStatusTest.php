@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Order;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Laravel\Sanctum\Sanctum;
@@ -20,6 +21,69 @@ use Tests\TestCase;
 class CheckinCategoryStatusTest extends TestCase
 {
     use InteractsWithNontix, RefreshDatabase;
+
+    public function test_angka_hadir_kategori_tidak_hilang_di_sesi_lain_yang_tanggalnya_sama(): void
+    {
+        // Bug nyata: Day 1 punya "Experience A" dan "Expo B" dengan tanggal
+        // identik. Tiket babycrawling terdaftar di Expo B; QR-nya ter-scan dan
+        // tercatat hadir. Tapi panel menghitung angka hadir hanya dari SESI
+        // AKTIF (= Experience A) — pass babycrawling tersimpan di sesi Expo B,
+        // jadi barisnya tetap 0/0 padahal tiket lain di sesi aktif sudah
+        // menunjukkan kehadirannya.
+        config(['nontix.buka_lebih_awal_menit' => 0]);
+        [$user, $organizer] = $this->createPartner();
+        $event = $this->createEvent($organizer);
+
+        $experience = $event->sessions()->create([
+            'nama_session' => 'Experience A', 'label' => 'Day 1 Experience A', 'urutan' => 1,
+            'tanggal_mulai' => '2026-12-05 08:00:00', 'tanggal_selesai' => '2026-12-05 20:00:00',
+        ]);
+        $expo = $event->sessions()->create([
+            'nama_session' => 'Expo B', 'label' => 'Day 1 Expo B', 'urutan' => 2,
+            'tanggal_mulai' => '2026-12-05 08:00:00', 'tanggal_selesai' => '2026-12-05 20:00:00',
+        ]);
+
+        $visitor = $this->createTicketType($event, [
+            'nama_tiket' => 'Visitor Day 1', 'jam_masuk_mulai' => '07:30', 'jam_masuk_selesai' => '20:00',
+        ], [$experience->id]);
+        $crawling = $this->createTicketType($event, [
+            'nama_tiket' => 'Babycrawling Competition', 'jam_masuk_mulai' => '09:00', 'jam_masuk_selesai' => '10:30',
+        ], [$expo->id]);
+
+        $kode = $this->postJson('/api/orders', [
+            'event_id' => $event->id, 'nama' => 'Sari', 'email' => 'sari@mail.com', 'whatsapp' => '08123456789',
+            'items' => [
+                ['ticket_type_id' => $visitor->id, 'jumlah' => 2],
+                ['ticket_type_id' => $crawling->id, 'jumlah' => 3],
+            ],
+        ])->assertCreated()->json('data.kode_order');
+        $this->getJson("/api/payments/{$kode}/fake")->assertOk();
+
+        $tickets = Order::where('kode_order', $kode)->with('tickets.passes')->firstOrFail()->tickets;
+        $passCrawling = $tickets->firstWhere('ticket_type_id', $crawling->id)->passes->first();
+
+        // Check-in QR babycrawling (sesi Expo B) pada jam sesi itu terbuka.
+        Sanctum::actingAs($user);
+        $this->travelTo(Carbon::parse('2026-12-05 09:05:00', 'Asia/Jakarta'));
+        $this->postJson('/api/partner/scan', [
+            'event_id' => $event->id,
+            'kode_qr' => $passCrawling->kode_qr,
+            'session_id' => $expo->id,
+            'gate' => 'Gate 1',
+        ])->assertOk();
+
+        // Panel harus menunjukkan kehadiran babycrawling WALAU sesi aktif
+        // layar adalah Experience A (tanggalnya sama, diurut lebih dulu).
+        $this->travelTo(Carbon::parse('2026-12-05 09:10:00', 'Asia/Jakarta'));
+        $kategori = collect(
+            $this->getJson("/api/partner/scan/sessions/{$event->id}")
+                ->assertOk()
+                ->json('kategori')
+        )->keyBy('id');
+
+        $this->assertSame(3, $kategori[$crawling->id]['total_pass']);
+        $this->assertSame(1, $kategori[$crawling->id]['total_hadir']);
+    }
 
     public function test_kategori_hari_kedua_tidak_terbaca_dibuka_hari_pertama(): void
     {

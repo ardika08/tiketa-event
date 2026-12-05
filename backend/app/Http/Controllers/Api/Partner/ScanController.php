@@ -152,23 +152,56 @@ class ScanController extends PartnerController
             }
         }
 
-        // Jumlah hadir per kategori dihitung untuk SESI AKTIF saja — itulah yang
-        // dibutuhkan petugas di gerbang ("berapa dari tiket gelombang ini yang
-        // sudah masuk"), bukan angka sepanjang event.
-        $hitung = collect();
+        // Jumlah hadir per kategori dihitung untuk sesi MILIK TIKET ITU SENDIRI,
+        // bukan sesi yang kebetulan aktif di layar.
+        //
+        // Dulu angkanya hanya diambil dari `$sesiAktif`. Kalau satu hari punya
+        // dua sesi (mis. "Day 1 Experience A" & "Day 1 Expo B"), tiket yang
+        // terdaftar di sesi kedua selalu tampil 0/0 — QR-nya sudah ter-scan dan
+        // tercatat hadir di sesi Expo B, tetapi panel menghitung pass di
+        // Experience A saja. Petugas melihat "belum ada yang masuk" padahal
+        // antrean sudah lewat.
+        //
+        // Agregasi dikelompokkan per (jenis tiket, sesi) lalu dijumlahkan untuk
+        // sesi-sesi pada hari yang sama dengan sesi penilai status tiket itu.
+        // Satu tiket = satu pass per sesi, jadi angka ini tetap "berapa tiket
+        // yang sudah masuk" dan tidak mencampur hari lain.
+        $hitungPerSesi = collect();
 
         if ($sesiAktif) {
-            $hitung = DB::table('ticket_passes')
+            $hitungPerSesi = DB::table('ticket_passes')
                 ->join('tickets', 'tickets.id', '=', 'ticket_passes.ticket_id')
-                ->where('ticket_passes.event_session_id', $sesiAktif->id)
-                ->groupBy('tickets.ticket_type_id')
+                ->whereIn('ticket_passes.event_session_id', $sessions->modelKeys())
+                ->groupBy('tickets.ticket_type_id', 'ticket_passes.event_session_id')
                 ->selectRaw(
-                    'tickets.ticket_type_id as ticket_type_id, COUNT(*) as total_pass, SUM(CASE WHEN ticket_passes.status_kehadiran = ? THEN 1 ELSE 0 END) as total_hadir',
+                    'tickets.ticket_type_id as ticket_type_id, ticket_passes.event_session_id as event_session_id, COUNT(*) as total_pass, SUM(CASE WHEN ticket_passes.status_kehadiran = ? THEN 1 ELSE 0 END) as total_hadir',
                     ['hadir'],
                 )
                 ->get()
-                ->keyBy('ticket_type_id');
+                ->groupBy('ticket_type_id');
         }
+
+        /** Sesi yang boleh menyumbang angka untuk sebuah jenis tiket. */
+        $sesiPenghitung = function (TicketType $t) use ($sesiPerTiket, $sesiAktif, $sessions): array {
+            $sesiTiket = $sesiPerTiket[$t->id] ?? null;
+
+            if (! $sesiTiket) {
+                return $sesiAktif ? [$sesiAktif->id] : [];
+            }
+
+            $tanggal = $sesiTiket->tanggal_mulai?->toDateString();
+
+            if ($tanggal === null) {
+                return [$sesiTiket->id];
+            }
+
+            $sehari = $sessions
+                ->filter(fn (EventSession $s) => $s->tanggal_mulai?->toDateString() === $tanggal)
+                ->filter(fn (EventSession $s) => $s->ticketTypes->contains('id', $t->id))
+                ->modelKeys();
+
+            return $sehari ?: [$sesiTiket->id];
+        };
 
         $jenisTiket = $event->ticketTypes()
             ->orderByRaw('jam_masuk_mulai is null')
@@ -177,8 +210,17 @@ class ScanController extends PartnerController
             ->get(['id', 'nama_tiket', 'jam_masuk_mulai', 'jam_masuk_selesai']);
         $adaJadwalSesi = $sessions->contains(fn (EventSession $s) => $s->tanggal_mulai !== null || $s->tanggal_selesai !== null);
         $kategori = $jenisTiket
-            ->map(function (TicketType $t) use ($sekarang, $hitung, $sesiAktif, $kategoriAktif, $sesiPerTiket, $pivotPerTiket) {
-                $angka = $hitung->get($t->id);
+            ->map(function (TicketType $t) use ($sekarang, $hitungPerSesi, $sesiPenghitung, $sesiAktif, $kategoriAktif, $sesiPerTiket, $pivotPerTiket) {
+                // Jumlahkan angka dari sesi-sesi milik tiket ini pada hari yang
+                // sama (lihat $sesiPenghitung di atas).
+                $angka = collect($hitungPerSesi->get($t->id) ?? [])
+                    ->filter(fn ($row) => in_array($row->event_session_id, $sesiPenghitung($t), true))
+                    ->reduce(function ($carry, $row) {
+                        return [
+                            'total_pass' => ($carry['total_pass'] ?? 0) + (int) $row->total_pass,
+                            'total_hadir' => ($carry['total_hadir'] ?? 0) + (int) $row->total_hadir,
+                        ];
+                    }, ['total_pass' => 0, 'total_hadir' => 0]);
                 // Pivot milik tiket sendiri; fallback ke pivot sesi aktif untuk
                 // tiket yang belum punya jadwal manual di sesi mana pun.
                 $pivot = $pivotPerTiket[$t->id] ?? $kategoriAktif->get($t->id)?->pivot;
@@ -230,8 +272,8 @@ class ScanController extends PartnerController
                             : JadwalMasuk::menitKeBukaKategori($t->jam_masuk_mulai, $sekarang, $sesiTiket?->tanggal_mulai ?? $sesiAktif?->tanggal_mulai),
                         default => null,
                     },
-                    'total_pass' => (int) ($angka->total_pass ?? 0),
-                    'total_hadir' => (int) ($angka->total_hadir ?? 0),
+                    'total_pass' => (int) $angka['total_pass'],
+                    'total_hadir' => (int) $angka['total_hadir'],
                 ];
             })
             ->values();
