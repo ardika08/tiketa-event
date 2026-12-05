@@ -260,35 +260,36 @@ export default function Attendance() {
           <EmptyState icon={Users} title="Belum ada data kehadiran" description="Data akan muncul setelah petugas melakukan scan." />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[960px] text-sm">
+            {/* Lebar kolom ditentukan header, bukan oleh QR mentah dari log scan. */}
+            <table className="w-full min-w-[61rem] table-fixed text-sm [overflow-wrap:anywhere]">
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-400">
-                  <th className="w-full whitespace-nowrap px-5 py-3 font-semibold">Nama</th>
-                  <th className="w-[1%] whitespace-nowrap px-5 py-3 font-semibold">Kode Tiket</th>
-                  <th className="w-[1%] whitespace-nowrap px-5 py-3 font-semibold">Sesi</th>
-                  <th className="w-[1%] whitespace-nowrap px-5 py-3 font-semibold">Gate</th>
-                  <th className="w-[1%] whitespace-nowrap px-5 py-3 font-semibold">Petugas</th>
-                  <th className="w-[1%] whitespace-nowrap px-5 py-3 font-semibold">Waktu Masuk</th>
-                  <th className="w-[1%] whitespace-nowrap px-5 py-3 font-semibold">Status</th>
+                  <th scope="col" className="w-44 px-3 py-3 font-semibold">Nama</th>
+                  <th scope="col" className="w-[8.5rem] px-3 py-3 font-semibold">Kode Tiket</th>
+                  <th scope="col" className="w-36 px-3 py-3 font-semibold">Sesi</th>
+                  <th scope="col" className="w-24 px-3 py-3 font-semibold">Gate</th>
+                  <th scope="col" className="w-28 px-3 py-3 font-semibold">Petugas</th>
+                  <th scope="col" className="w-44 px-3 py-3 font-semibold">Waktu Masuk</th>
+                  <th scope="col" className="px-3 py-3 font-semibold">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-50">
-                    <td className="whitespace-nowrap px-5 py-3 font-medium text-slate-800">{c.nama_pemegang}</td>
-                    <td className="whitespace-nowrap px-5 py-3 font-mono text-xs text-slate-500">{c.kode_qr}</td>
-                    <td className="whitespace-nowrap px-5 py-3">
+                    <td className="px-3 py-3 font-medium text-slate-800">{c.nama_pemegang}</td>
+                    <td className="px-3 py-3 font-mono text-xs text-slate-500">{c.kode_qr}</td>
+                    <td className="px-3 py-3">
                       <Badge color="slate">{c.session?.label ?? '—'}</Badge>
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3 text-slate-600">{c.gate?.nama_gate ?? '—'}</td>
-                    <td className="whitespace-nowrap px-5 py-3 text-slate-600">
+                    <td className="px-3 py-3 text-slate-600">{c.gate?.nama_gate ?? '—'}</td>
+                    <td className="px-3 py-3 text-slate-600">
                       {c.staff?.nama ?? '—'}
                       {c.staff?.peran && (
                         <p className="text-xs text-slate-400">{c.staff.peran}</p>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3 text-slate-600">{formatTanggal(c.checked_in_at, { withTime: true })}</td>
-                    <td className="px-5 py-3">
+                    <td className="px-3 py-3 text-slate-600">{formatTanggal(c.checked_in_at, { withTime: true })}</td>
+                    <td className="px-3 py-3">
                       <StatusBadge status={c.status} />
                       {c.catatan && (
                         <p className={cn('mt-0.5 max-w-[220px] text-xs', c.status === 'berhasil' ? 'text-emerald-600' : 'text-rose-500')}>
