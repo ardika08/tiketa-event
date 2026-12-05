@@ -1,0 +1,97 @@
+// Baris ekspor "Riwayat Kehadiran" -> file .xlsx.
+//
+// Dipisah dari komponen supaya isi berkas bisa diuji tanpa merender React.
+// Aturannya: apa yang terlihat di layar = apa yang masuk berkas. Karena itu
+// fungsi ini menerima `checkins` yang SUDAH tersaring (sesi + pencarian) dan
+// `kategori` yang SUDAH di-scope ke sesi terpilih, bukan menyaring sendiri.
+//
+// Filter sesi ikut ditulis di tiga tempat supaya berkas tidak pernah ambigu
+// saat dibuka di Excel berbulan-bulan kemudian:
+//   1. baris judul "Filter sesi: ..."
+//   2. nama berkas (slug sesi)
+//   3. kolom "Sesi" di tiap baris
+
+const teks = (value) => (value === null || value === undefined ? '' : String(value))
+
+const angka = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0)
+
+/**
+ * Label cakupan sesi yang dipakai di layar dan di berkas.
+ * @param {{id: number|string, label?: string, nama_session?: string}|null|undefined} sesi
+ */
+export function labelCakupanSesi(sesi) {
+  if (!sesi) return 'Semua sesi'
+  const label = teks(sesi.label).trim()
+  const nama = teks(sesi.nama_session).trim()
+  if (label && nama) return `${label} — ${nama}`
+  return label || nama || 'Semua sesi'
+}
+
+/**
+ * Potongan nama berkas untuk sesi terpilih.
+ * `semua-sesi` dipakai saat tidak ada sesi tunggal yang dipilih.
+ */
+export function slugCakupanSesi(sesi, slugify) {
+  if (!sesi) return 'semua-sesi'
+  const dasar = `${teks(sesi.label)} ${teks(sesi.nama_session)}`.trim()
+  const slug = slugify ? slugify(dasar) : dasar.toLowerCase().replace(/\s+/g, '-')
+  return slug || `sesi-${teks(sesi.id) || 'tanpa-id'}`
+}
+
+/**
+ * Susun seluruh baris berkas: judul, ringkasan kategori, lalu daftar check-in.
+ *
+ * @param {object} opsi
+ * @param {string} opsi.namaEvent
+ * @param {string} opsi.cakupanSesi label hasil `labelCakupanSesi`
+ * @param {Array} opsi.kategori kategori yang sudah di-scope ke sesi terpilih
+ * @param {Array} opsi.checkins baris check-in yang sudah difilter
+ * @param {(value: string, opts?: object) => string} opsi.formatWaktu
+ * @returns {Array<Array<string|number>>}
+ */
+export function rowsLaporanKehadiran({ namaEvent, cakupanSesi, kategori = [], checkins = [], formatWaktu }) {
+  const totalPass = kategori.reduce((s, k) => s + angka(k.total_pass), 0)
+  const totalHadir = kategori.reduce((s, k) => s + angka(k.total_hadir), 0)
+
+  return [
+    [`Riwayat Kehadiran — ${teks(namaEvent) || 'event'}`],
+    [`Filter sesi: ${cakupanSesi}`],
+    [`Jumlah baris: ${checkins.length}`],
+    [],
+    [`Ringkasan per Kategori — ${cakupanSesi}`],
+    ['Kategori', 'Total Tiket', 'Sudah Hadir', 'Belum Hadir', 'Kehadiran (%)'],
+    ...kategori.map((k) => {
+      const pass = angka(k.total_pass)
+      const hadir = angka(k.total_hadir)
+      return [
+        teks(k.nama_tiket),
+        pass,
+        hadir,
+        Math.max(0, pass - hadir),
+        angka(k.persentase),
+      ]
+    }),
+    [
+      'TOTAL',
+      totalPass,
+      totalHadir,
+      Math.max(0, totalPass - totalHadir),
+      totalPass ? Math.round((totalHadir / totalPass) * 100) : 0,
+    ],
+    [],
+    // Kolom "Kategori" ditambahkan karena rekap di atas dikelompokkan per
+    // kategori; tanpa itu petugas harus menebak tiket mana milik baris mana.
+    ['Nama Pemegang', 'Kode QR', 'Kategori', 'Sesi', 'Gate', 'Petugas', 'Waktu Check-in', 'Status', 'Catatan'],
+    ...checkins.map((c) => [
+      teks(c.nama_pemegang),
+      teks(c.kode_qr),
+      teks(c.nama_tiket),
+      teks(c.session?.label),
+      teks(c.gate?.nama_gate),
+      teks(c.staff?.nama),
+      c.checked_in_at ? formatWaktu(c.checked_in_at) : '',
+      teks(c.status),
+      teks(c.catatan),
+    ]),
+  ]
+}

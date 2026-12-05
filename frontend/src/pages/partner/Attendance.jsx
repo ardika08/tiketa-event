@@ -4,7 +4,8 @@ import { Button, Card, Input, PageHeader, Stat, StatusBadge, EmptyState, Badge, 
 import { partnerApi } from '../../lib/api'
 import { useApi } from '../../lib/useApi'
 import { formatTanggal, cn, slugify } from '../../lib/utils'
-import { downloadCsv, namaFileCsv } from '../../lib/csv'
+import { downloadXlsx, namaFileXlsx } from '../../lib/csv'
+import { labelCakupanSesi, slugCakupanSesi, rowsLaporanKehadiran } from '../../lib/attendanceExport'
 
 export default function Attendance() {
   const [q, setQ] = useState('')
@@ -64,53 +65,27 @@ export default function Attendance() {
   const cakupanKategori =
     sessionFilter === 'all'
       ? 'Semua sesi'
-      : `${sesiAktif?.label ?? 'Sesi'} — ${sesiAktif?.nama_session ?? ''}`.trim()
+      : labelCakupanSesi(sesiAktif)
 
   const totalKategoriPass = kategori.reduce((s, k) => s + (k.total_pass || 0), 0)
   const totalKategoriHadir = kategori.reduce((s, k) => s + (k.total_hadir || 0), 0)
 
-  // Ekspor CSV asli dari baris yang sedang tampil (ikut filter sesi & pencarian).
-  const unduhLaporan = () => {
+  // Ekspor .xlsx asli dari baris yang sedang tampil (ikut filter sesi & pencarian).
+  // CSV-TAB dipensiunkan untuk laporan ini: partner sering membukanya di Excel
+  // dengan locale campuran dan hasilnya pecah kolom. .xlsx bebas masalah locale.
+  const unduhLaporan = async () => {
     const namaEvent = events.find((e) => e.id === eventId)?.nama_event || 'event'
-    const labelSesi =
-      sessionFilter === 'all'
-        ? 'Semua sesi'
-        : sessions.find((s) => s.id === sessionFilter)?.label || '-'
-    const rows = [
-      [`Riwayat Kehadiran — ${namaEvent}`],
-      [`Filter sesi: ${labelSesi}`],
-      [`Jumlah baris: ${filtered.length}`],
-      [],
-      [`Ringkasan per Kategori — ${cakupanKategori}`],
-      ['Kategori', 'Total Tiket', 'Sudah Hadir', 'Belum Hadir', 'Kehadiran (%)'],
-      ...kategori.map((k) => [
-        k.nama_tiket,
-        k.total_pass || 0,
-        k.total_hadir || 0,
-        Math.max(0, (k.total_pass || 0) - (k.total_hadir || 0)),
-        k.persentase || 0,
-      ]),
-      [
-        'TOTAL',
-        totalKategoriPass,
-        totalKategoriHadir,
-        Math.max(0, totalKategoriPass - totalKategoriHadir),
-        totalKategoriPass ? Math.round((totalKategoriHadir / totalKategoriPass) * 100) : 0,
-      ],
-      [],
-      ['Nama Pemegang', 'Kode QR', 'Sesi', 'Gate', 'Petugas', 'Waktu Check-in', 'Status', 'Catatan'],
-      ...filtered.map((c) => [
-        c.nama_pemegang,
-        c.kode_qr,
-        c.session?.label ?? '',
-        c.gate?.nama_gate ?? '',
-        c.staff?.nama ?? '',
-        c.checked_in_at ? formatTanggal(c.checked_in_at, { withTime: true }) : '',
-        c.status,
-        c.catatan ?? '',
-      ]),
-    ]
-    downloadCsv(namaFileCsv(`kehadiran-${slugify(namaEvent)}`), rows)
+    const rows = rowsLaporanKehadiran({
+      namaEvent,
+      cakupanSesi: cakupanKategori,
+      kategori,
+      checkins: filtered,
+      formatWaktu: (v) => formatTanggal(v, { withTime: true }),
+    })
+    await downloadXlsx(
+      namaFileXlsx(`kehadiran-${slugify(namaEvent)}-${slugCakupanSesi(sesiAktif, slugify)}`),
+      rows,
+    )
   }
 
   return (
@@ -120,7 +95,7 @@ export default function Attendance() {
         description="Pantau kehadiran per sesi dan per kategori tiket."
         action={
           <Button variant="secondary" onClick={unduhLaporan} disabled={!filtered.length}>
-            <Download size={16} /> Unduh Laporan
+            <Download size={16} /> Unduh Laporan (Excel)
           </Button>
         }
       />
