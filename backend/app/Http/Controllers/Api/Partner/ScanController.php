@@ -276,6 +276,46 @@ class ScanController extends PartnerController
                     'total_hadir' => (int) $angka['total_hadir'],
                 ];
             })
+            ->filter(function (array $row) use ($sekarang, $sesiPerTiket, $pivotPerTiket): bool {
+                // Panel gerbang hanya memuat kategori hari ini; tiket milik sesi
+                // hari lain tidak relevan buat petugas dan dulu menimbulkan
+                // baris "belum dibuka" yang panjang. KECUALI admin sudah
+                // mengatur jadwal manualnya — perubahan manual = sinyal sengaja
+                // (mis. pre-check-in hari sebelumnya) dan barisnya tetap tampil.
+                $pivot = $pivotPerTiket[$row['id']] ?? null;
+                if ($pivot?->checkin_mulai && $pivot?->checkin_selesai) {
+                    return true;
+                }
+
+                $sesiTiket = $sesiPerTiket[$row['id']] ?? null;
+                if ($sesiTiket === null) {
+                    return true;
+                }
+
+                return ($sesiTiket->tanggal_mulai?->isSameDay($sekarang) ?? false)
+                    || ($sesiTiket->tanggal_selesai?->isSameDay($sekarang) ?? false);
+            })
+            ->values()
+            // Urutan baris: yang sedang dibuka paling atas, lalu yang paling
+            // dekat waktu buka, sisanya (sudah ditutup / tanpa jadwal) di bawah.
+            // Sebelumnya hanya urut jam masuk, jadi kategori yang sudah tutup
+            // (jam paling pagi) menangkring di atas yang bentar lagi buka.
+            ->sort(function (array $a, array $b): int {
+                $poin = function (array $row): array {
+                    $gelombang = match ($row['status']) {
+                        'dibuka' => 0,
+                        'belum_dibuka' => 1,
+                        default => 2,
+                    };
+
+                    return [
+                        $gelombang,
+                        $gelombang === 1 ? ($row['menit_ke_buka'] ?? PHP_INT_MAX) : 0,
+                    ];
+                };
+
+                return $poin($a) <=> $poin($b);
+            })
             ->values();
 
         return response()->json([
