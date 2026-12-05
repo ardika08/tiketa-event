@@ -42,7 +42,7 @@ export default function CheckinSchedule({ eventId, sessions, schedules, reload, 
         checkin_mulai: expected.start, checkin_selesai: expected.end,
       })
       const refreshed = await reload()
-      const confirmed = persistedCheckinScheduleMatches(refreshed?.jadwal_checkin, expected)
+      const confirmed = persistedCheckinScheduleMatches(scheduleRowsFromReload(refreshed), expected)
       if (confirmed) {
         setEdit(null)
         setStatus({ error: false, text: 'Jadwal tersimpan dan akan dipakai otomatis oleh scanner pada jam yang ditentukan.' })
