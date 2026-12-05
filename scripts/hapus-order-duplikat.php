@@ -42,7 +42,11 @@ if (! $order) {
     exit(1);
 }
 
-$items = DB::table('order_items')->where('order_id', $order->id)->get();
+$items = DB::table('order_items')
+    ->leftJoin('ticket_types', 'ticket_types.id', '=', 'order_items.ticket_type_id')
+    ->where('order_items.order_id', $order->id)
+    ->select('order_items.*', 'ticket_types.nama_tiket')
+    ->get();
 $tickets = DB::table('tickets')->where('order_id', $order->id)->get();
 $ticketIds = $tickets->pluck('id')->all();
 $passes = $ticketIds ? DB::table('ticket_passes')->whereIn('ticket_id', $ticketIds)->get() : collect();
