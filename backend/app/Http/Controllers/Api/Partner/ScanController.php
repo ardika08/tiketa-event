@@ -123,19 +123,30 @@ class ScanController extends PartnerController
         }
         $kategoriAktif = $sesiAktif?->ticketTypes->keyBy('id') ?? collect();
 
-        // Peta tiket → sesi miliknya SENDIRI.
+        // Peta tiket → sesi & pivot miliknya SENDIRI.
         //
         // Panel menampilkan semua jenis tiket event, bukan hanya milik sesi
         // aktif. Kalau tanggal sesi aktif dipakai untuk semuanya, tiket hari
         // ke-2 terbaca "SEDANG DIBUKA" padahal hari ke-1 baru mulai — gerbang
-        // besok tampak terbuka hari ini. Sesi aktif tetap diprioritaskan supaya
-        // tiket bundle (satu tiket, banyak sesi) dinilai dengan sesi yang
-        // sedang dibuka.
+        // besok tampak terbuka hari ini.
+        //
+        // Jadwal manual juga bisa tersimpan pada sesi mana pun tempat tiket itu
+        // terdaftar. Contoh nyata: Day 1 punya "Experience A" dan "Expo B"
+        // dengan tanggal identik. Admin mengubah jadwal tiket Expo B, tetapi
+        // sesi yang terbaca "berjalan" adalah Experience A — pivot manualnya
+        // tidak pernah dibaca, jadi panel tetap memakai jam bawaan seolah
+        // perubahan tidak tersimpan. Karena itu pivot ber-jadwal manual selalu
+        // menang, dan sesi pemiliknya ikut dipakai menilai tanggal.
         $sesiPerTiket = [];
+        $pivotPerTiket = [];
         foreach ($sessions as $s) {
             foreach ($s->ticketTypes as $t) {
                 $sesiPerTiket[$t->id] ??= $s;
-                if ($s->id === $sesiAktif?->id) {
+                $pivotPerTiket[$t->id] ??= $t->pivot;
+                if ($t->pivot?->checkin_mulai && $t->pivot?->checkin_selesai) {
+                    $sesiPerTiket[$t->id] = $s;
+                    $pivotPerTiket[$t->id] = $t->pivot;
+                } elseif ($s->id === $sesiAktif?->id) {
                     $sesiPerTiket[$t->id] = $s;
                 }
             }
@@ -166,9 +177,11 @@ class ScanController extends PartnerController
             ->get(['id', 'nama_tiket', 'jam_masuk_mulai', 'jam_masuk_selesai']);
         $adaJadwalSesi = $sessions->contains(fn (EventSession $s) => $s->tanggal_mulai !== null || $s->tanggal_selesai !== null);
         $kategori = $jenisTiket
-            ->map(function (TicketType $t) use ($sekarang, $hitung, $sesiAktif, $kategoriAktif, $sesiPerTiket) {
+            ->map(function (TicketType $t) use ($sekarang, $hitung, $sesiAktif, $kategoriAktif, $sesiPerTiket, $pivotPerTiket) {
                 $angka = $hitung->get($t->id);
-                $pivot = $kategoriAktif->get($t->id)?->pivot;
+                // Pivot milik tiket sendiri; fallback ke pivot sesi aktif untuk
+                // tiket yang belum punya jadwal manual di sesi mana pun.
+                $pivot = $pivotPerTiket[$t->id] ?? $kategoriAktif->get($t->id)?->pivot;
                 $mulai = $pivot?->checkin_mulai;
                 $selesai = $pivot?->checkin_selesai;
                 // Sesi yang dipakai menilai jam tiket: sesi miliknya sendiri

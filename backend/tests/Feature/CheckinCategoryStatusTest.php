@@ -90,4 +90,48 @@ class CheckinCategoryStatusTest extends TestCase
             ->firstWhere('nama_tiket', 'Visitor Day 2')['status'];
         $this->assertSame('dibuka', $status);
     }
+
+    public function test_jadwal_manual_terbaca_walau_tiket_ada_di_sesi_lain_yang_jam_nya_sama(): void
+    {
+        // Kasus nyata: Day 1 punya dua sesi (Experience A & Expo B) dengan
+        // tanggal identik 08:00–20:00. Jadwal manual disimpan untuk tiket di
+        // Expo B, tetapi sesi yang terbaca "berjalan" adalah Experience A
+        // (sesi pertama). Pivot manual milik Expo B tidak pernah dibaca, jadi
+        // panel tetap menampilkan jam bawaan 07:30–09:30 dan "SEDANG DIBUKA"
+        // meski admin sudah mengubahnya jadi 08:00–08:30.
+        config(['nontix.buka_lebih_awal_menit' => 30]);
+        [$user, $organizer] = $this->createPartner();
+        $event = $this->createEvent($organizer);
+
+        $expA = $event->sessions()->create([
+            'nama_session' => 'Expo A', 'label' => 'Day 1 Experience A', 'urutan' => 1,
+            'tanggal_mulai' => '2026-12-05 08:00:00', 'tanggal_selesai' => '2026-12-05 20:00:00',
+        ]);
+        $expB = $event->sessions()->create([
+            'nama_session' => 'Expo B', 'label' => 'Day 1 Expo B', 'urutan' => 2,
+            'tanggal_mulai' => '2026-12-05 08:00:00', 'tanggal_selesai' => '2026-12-05 20:00:00',
+        ]);
+        $this->createTicketType($event, ['nama_tiket' => 'Tiket A'], [$expA->id]);
+        $yoga = $this->createTicketType($event, [
+            'nama_tiket' => 'Single Prenatal Yoga', 'jam_masuk_mulai' => '07:30', 'jam_masuk_selesai' => '09:30',
+        ], [$expB->id]);
+
+        Sanctum::actingAs($user);
+
+        $this->putJson("/api/partner/scan/sessions/{$event->id}/jadwal", [
+            'session_id' => $expB->id,
+            'ticket_type_id' => $yoga->id,
+            'checkin_mulai' => '2026-12-05T08:00',
+            'checkin_selesai' => '2026-12-05T08:30',
+        ])->assertOk();
+
+        // 08:35 — jendela manual 08:00–08:30 sudah lewat.
+        $this->travelTo(Carbon::parse('2026-12-05 08:35:00', 'Asia/Jakarta'));
+
+        $row = collect($this->getJson("/api/partner/scan/sessions/{$event->id}")->assertOk()->json('kategori'))
+            ->firstWhere('id', $yoga->id);
+
+        $this->assertSame('sudah_ditutup', $row['status']);
+        $this->assertSame('08:00–08:30', $row['label_gerbang']);
+    }
 }
