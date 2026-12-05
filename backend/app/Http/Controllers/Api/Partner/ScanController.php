@@ -123,6 +123,24 @@ class ScanController extends PartnerController
         }
         $kategoriAktif = $sesiAktif?->ticketTypes->keyBy('id') ?? collect();
 
+        // Peta tiket → sesi miliknya SENDIRI.
+        //
+        // Panel menampilkan semua jenis tiket event, bukan hanya milik sesi
+        // aktif. Kalau tanggal sesi aktif dipakai untuk semuanya, tiket hari
+        // ke-2 terbaca "SEDANG DIBUKA" padahal hari ke-1 baru mulai — gerbang
+        // besok tampak terbuka hari ini. Sesi aktif tetap diprioritaskan supaya
+        // tiket bundle (satu tiket, banyak sesi) dinilai dengan sesi yang
+        // sedang dibuka.
+        $sesiPerTiket = [];
+        foreach ($sessions as $s) {
+            foreach ($s->ticketTypes as $t) {
+                $sesiPerTiket[$t->id] ??= $s;
+                if ($s->id === $sesiAktif?->id) {
+                    $sesiPerTiket[$t->id] = $s;
+                }
+            }
+        }
+
         // Jumlah hadir per kategori dihitung untuk SESI AKTIF saja — itulah yang
         // dibutuhkan petugas di gerbang ("berapa dari tiket gelombang ini yang
         // sudah masuk"), bukan angka sepanjang event.
@@ -148,11 +166,15 @@ class ScanController extends PartnerController
             ->get(['id', 'nama_tiket', 'jam_masuk_mulai', 'jam_masuk_selesai']);
         $adaJadwalSesi = $sessions->contains(fn (EventSession $s) => $s->tanggal_mulai !== null || $s->tanggal_selesai !== null);
         $kategori = $jenisTiket
-            ->map(function (TicketType $t) use ($sekarang, $hitung, $sesiAktif, $kategoriAktif) {
+            ->map(function (TicketType $t) use ($sekarang, $hitung, $sesiAktif, $kategoriAktif, $sesiPerTiket) {
                 $angka = $hitung->get($t->id);
                 $pivot = $kategoriAktif->get($t->id)?->pivot;
                 $mulai = $pivot?->checkin_mulai;
                 $selesai = $pivot?->checkin_selesai;
+                // Sesi yang dipakai menilai jam tiket: sesi miliknya sendiri
+                // kalau ada, supaya tiket hari lain tidak ikut terbuka.
+                $sesiTiket = $sesiPerTiket[$t->id] ?? null;
+                $statusSesi = JadwalMasuk::statusTanggal($sesiTiket?->tanggal_mulai, $sesiTiket?->tanggal_selesai, $sekarang);
                 $manual = JadwalMasuk::statusCheckinManual($mulai, $selesai, $sekarang);
                 $buka = JadwalMasuk::waktuCheckin($mulai);
 
@@ -172,6 +194,10 @@ class ScanController extends PartnerController
                     // Konteks hari sesi dikirim ikut: di luar hari-H semua
                     // kategori harus terbaca "belum dibuka", bukan "sudah
                     // ditutup" hanya karena jamnya sudah lewat hari ini.
+                    //
+                    // Tanggal yang dipakai adalah tanggal sesi MILIK TIKET ini,
+                    // bukan sesi yang sedang tampil. Tanpa itu tiket hari ke-2
+                    // ikut terbaca "dibuka" saat hari ke-1 baru mulai.
                     'status' => match ($manual) {
                         'belum' => 'belum_dibuka',
                         'lewat' => 'sudah_ditutup',
@@ -180,13 +206,15 @@ class ScanController extends PartnerController
                             $t->jam_masuk_mulai,
                             $t->jam_masuk_selesai,
                             $sekarang,
-                            $sesiAktif?->tanggal_mulai,
-                            $sesiAktif?->tanggal_selesai,
+                            $sesiTiket?->tanggal_mulai ?? $sesiAktif?->tanggal_mulai,
+                            $sesiTiket?->tanggal_selesai ?? $sesiAktif?->tanggal_selesai,
                         ),
                     },
                     'menit_ke_buka' => match ($manual) {
                         'belum' => (int) ceil($sekarang->diffInSeconds($buka) / 60),
-                        null => JadwalMasuk::menitKeBukaKategori($t->jam_masuk_mulai, $sekarang, $sesiAktif?->tanggal_mulai),
+                        null => $statusSesi === 'lewat' || $statusSesi === 'belum'
+                            ? null
+                            : JadwalMasuk::menitKeBukaKategori($t->jam_masuk_mulai, $sekarang, $sesiTiket?->tanggal_mulai ?? $sesiAktif?->tanggal_mulai),
                         default => null,
                     },
                     'total_pass' => (int) ($angka->total_pass ?? 0),
