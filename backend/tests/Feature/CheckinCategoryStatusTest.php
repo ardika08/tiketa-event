@@ -85,6 +85,33 @@ class CheckinCategoryStatusTest extends TestCase
         $this->assertSame(1, $kategori[$crawling->id]['total_hadir']);
     }
 
+    public function test_panel_beralih_ke_day_2_tanpa_membuka_scanner_sebelum_jadwal(): void
+    {
+        [$user, $organizer] = $this->createPartner();
+        $event = $this->createEvent($organizer);
+        $event->sessions()->create([
+            'nama_session' => 'Day 1', 'label' => 'Day 1', 'urutan' => 1,
+            'tanggal_mulai' => '2026-12-05 08:00:00', 'tanggal_selesai' => '2026-12-05 20:00:00',
+        ]);
+        $day2 = $event->sessions()->create([
+            'nama_session' => 'Day 2', 'label' => 'Day 2', 'urutan' => 2,
+            'tanggal_mulai' => '2026-12-06 08:00:00', 'tanggal_selesai' => '2026-12-06 20:00:00',
+        ]);
+        $this->createTicketType($event, [
+            'jam_masuk_mulai' => '07:30', 'jam_masuk_selesai' => '20:00',
+        ], [$day2->id]);
+
+        Sanctum::actingAs($user);
+        foreach (['06:00:00' => 'akan_datang', '21:00:00' => 'sudah_lewat'] as $jam => $status) {
+            $this->travelTo(Carbon::parse("2026-12-06 {$jam}", 'Asia/Jakarta'));
+            $this->getJson("/api/partner/scan/sessions/{$event->id}")
+                ->assertOk()
+                ->assertJsonPath('sesi_aktif_id', $day2->id)
+                ->assertJsonPath('data.1.status_waktu', $status)
+                ->assertJsonPath('scan_tersedia', false);
+        }
+    }
+
     public function test_kategori_hari_kedua_tidak_terbaca_dibuka_hari_pertama(): void
     {
         config(['nontix.buka_lebih_awal_menit' => 0]);
@@ -253,6 +280,42 @@ class CheckinCategoryStatusTest extends TestCase
             ['Sedang Dibuka', 'Buka Nanti 09', 'Buka Nanti 10', 'Sudah Tutup'],
             $nama,
         );
+    }
+
+    public function test_urutan_day_2_mencampur_jadwal_bawaan_dan_manual_sebelum_sesi_mulai(): void
+    {
+        config(['nontix.buka_lebih_awal_menit' => 30]);
+        [$user, $organizer] = $this->createPartner();
+        $event = $this->createEvent($organizer);
+        $day2 = $event->sessions()->create([
+            'nama_session' => 'Day 2', 'label' => 'Day 2', 'urutan' => 1,
+            'tanggal_mulai' => '2026-12-06 08:00:00', 'tanggal_selesai' => '2026-12-06 20:00:00',
+        ]);
+        $visitor = $this->createTicketType($event, [
+            'nama_tiket' => 'Visitor Day 2', 'jam_masuk_mulai' => '07:30', 'jam_masuk_selesai' => '20:00',
+        ], [$day2->id]);
+        $birthclub = $this->createTicketType($event, [
+            'nama_tiket' => 'Birthclub', 'jam_masuk_mulai' => '08:00', 'jam_masuk_selesai' => '12:00',
+        ], [$day2->id]);
+        $creators = $this->createTicketType($event, [
+            'nama_tiket' => 'Creators Gathering', 'jam_masuk_mulai' => '06:30', 'jam_masuk_selesai' => '16:00',
+        ], [$day2->id]);
+
+        Sanctum::actingAs($user);
+        $this->putJson("/api/partner/scan/sessions/{$event->id}/jadwal", [
+            'session_id' => $day2->id, 'ticket_type_id' => $creators->id,
+            'checkin_mulai' => '2026-12-06T12:00', 'checkin_selesai' => '2026-12-06T16:00',
+        ])->assertOk();
+
+        foreach (['06:05', '07:10'] as $jam) {
+            $this->travelTo(Carbon::parse("2026-12-06 {$jam}", 'Asia/Jakarta'));
+            $response = $this->getJson("/api/partner/scan/sessions/{$event->id}")->assertOk()
+                ->assertJsonPath('scan_tersedia', false);
+            $rows = collect($response->json('kategori'));
+            $this->assertSame([$visitor->id, $birthclub->id, $creators->id], $rows->pluck('id')->all());
+            $this->assertSame('07:00–20:00', $rows[0]['label_gerbang']);
+            $this->assertSame('belum_dibuka', $rows[0]['status']);
+        }
     }
 
     public function test_jadwal_manual_terbaca_walau_tiket_ada_di_sesi_lain_yang_jam_nya_sama(): void

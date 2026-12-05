@@ -113,14 +113,25 @@ class ScanController extends PartnerController
                 }
             }
         }
-        $sesiAktif = $sessions->first(fn (EventSession $s) => isset($manualTerbuka[$s->id]))
-            ?? ($sesiBerjalan && $tersedia[$sesiBerjalan->id] ? $sesiBerjalan : null)
-            ?? $sessions->first(fn (EventSession $s) => $tersedia[$s->id])
-            ?? $sesiBerjalan
+        // Sesi yang ditampilkan boleh belum buka; izin scan tetap dari $tersedia.
+        // Jangan kembali ke sesi pertama event saat menunggu jadwal hari baru.
+        $sesiMendatang = $sessions->filter(fn (EventSession $s) => $s->tanggal_mulai?->gt($sekarang))
+            ->sortBy('tanggal_mulai');
+        $sesiLewat = $sessions->filter(fn (EventSession $s) => $s->tanggal_selesai?->lt($sekarang))
+            ->sortByDesc('tanggal_selesai');
+        $sesiTampilan = $sesiBerjalan
+            ?? $sesiMendatang->first(fn (EventSession $s) => $s->tanggal_mulai->isSameDay($sekarang))
+            ?? $sesiLewat->first(fn (EventSession $s) => $s->tanggal_selesai->isSameDay($sekarang))
+            ?? $sesiMendatang->first()
+            ?? $sesiLewat->first()
             ?? $sessions->first();
-        if (! $adaJadwalManual) {
-            $sesiAktif = $sesiBerjalan ?? $sessions->first();
-        }
+
+        $sesiAktif = $adaJadwalManual
+            ? ($sessions->first(fn (EventSession $s) => isset($manualTerbuka[$s->id]))
+                ?? ($sesiBerjalan && $tersedia[$sesiBerjalan->id] ? $sesiBerjalan : null)
+                ?? $sessions->first(fn (EventSession $s) => $tersedia[$s->id])
+                ?? $sesiTampilan)
+            : $sesiTampilan;
         $kategoriAktif = $sesiAktif?->ticketTypes->keyBy('id') ?? collect();
 
         // Peta tiket → sesi & pivot miliknya SENDIRI.
@@ -232,6 +243,9 @@ class ScanController extends PartnerController
                 $statusSesi = JadwalMasuk::statusTanggal($sesiTiket?->tanggal_mulai, $sesiTiket?->tanggal_selesai, $sekarang);
                 $manual = JadwalMasuk::statusCheckinManual($mulai, $selesai, $sekarang);
                 $buka = JadwalMasuk::waktuCheckin($mulai);
+                $menitJadwal = $manual === 'belum'
+                    ? (int) ceil($sekarang->diffInSeconds($buka) / 60)
+                    : JadwalMasuk::menitKeBukaKategori($t->jam_masuk_mulai, $sekarang, $sesiTiket?->tanggal_mulai ?? $sesiAktif?->tanggal_mulai);
 
                 return [
                     'id' => $t->id,
@@ -266,12 +280,13 @@ class ScanController extends PartnerController
                         ),
                     },
                     'menit_ke_buka' => match ($manual) {
-                        'belum' => (int) ceil($sekarang->diffInSeconds($buka) / 60),
-                        null => $statusSesi === 'lewat' || $statusSesi === 'belum'
-                            ? null
-                            : JadwalMasuk::menitKeBukaKategori($t->jam_masuk_mulai, $sekarang, $sesiTiket?->tanggal_mulai ?? $sesiAktif?->tanggal_mulai),
+                        'belum' => $menitJadwal,
+                        null => in_array($statusSesi, ['lewat', 'belum'], true) ? null : $menitJadwal,
                         default => null,
                     },
+                    // Urutkan menurut jadwal kategori meskipun sesi induk masih
+                    // menahan scan dan hitung mundur tidak ditampilkan.
+                    '_urutan_buka' => $menitJadwal ?? ($manual === null && $t->jam_masuk_mulai && $statusSesi === 'belum' ? 0 : PHP_INT_MAX),
                     'total_pass' => (int) $angka['total_pass'],
                     'total_hadir' => (int) $angka['total_hadir'],
                 ];
@@ -310,11 +325,16 @@ class ScanController extends PartnerController
 
                     return [
                         $gelombang,
-                        $gelombang === 1 ? ($row['menit_ke_buka'] ?? PHP_INT_MAX) : 0,
+                        $gelombang === 1 ? $row['_urutan_buka'] : 0,
                     ];
                 };
 
                 return $poin($a) <=> $poin($b);
+            })
+            ->map(function (array $row): array {
+                unset($row['_urutan_buka']);
+
+                return $row;
             })
             ->values();
 
