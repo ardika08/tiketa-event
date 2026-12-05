@@ -41,7 +41,8 @@ export default function StaffScan() {
     setLoading(true)
     setError('')
     try {
-      const res = await staffApi.scan({ event_id: Number(eventId), session_id: sessionInfo?.sesi_aktif_id || undefined, kode_qr: qr })
+      // Sesi di layar boleh belum buka; tiket lama memakai sesi bawaan server.
+      const res = await staffApi.scan({ event_id: Number(eventId), session_id: sessionInfo?.sesi_bawaan_id ?? sessionInfo?.sesi_aktif_id ?? undefined, kode_qr: qr })
       setResult(res)
       setCode('')
       return res
