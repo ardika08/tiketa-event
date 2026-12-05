@@ -263,13 +263,13 @@ export default function Attendance() {
             <table className="w-full min-w-[960px] text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-400">
-                  <th className="whitespace-nowrap px-5 py-3 font-semibold">Nama</th>
-                  <th className="whitespace-nowrap px-5 py-3 font-semibold">Kode Tiket</th>
-                  <th className="whitespace-nowrap px-5 py-3 font-semibold">Sesi</th>
-                  <th className="whitespace-nowrap px-5 py-3 font-semibold">Gate</th>
-                  <th className="whitespace-nowrap px-5 py-3 font-semibold">Petugas</th>
-                  <th className="whitespace-nowrap px-5 py-3 font-semibold">Waktu Masuk</th>
-                  <th className="whitespace-nowrap px-5 py-3 font-semibold">Status</th>
+                  <th className="w-full whitespace-nowrap px-5 py-3 font-semibold">Nama</th>
+                  <th className="w-[1%] whitespace-nowrap px-5 py-3 font-semibold">Kode Tiket</th>
+                  <th className="w-[1%] whitespace-nowrap px-5 py-3 font-semibold">Sesi</th>
+                  <th className="w-[1%] whitespace-nowrap px-5 py-3 font-semibold">Gate</th>
+                  <th className="w-[1%] whitespace-nowrap px-5 py-3 font-semibold">Petugas</th>
+                  <th className="w-[1%] whitespace-nowrap px-5 py-3 font-semibold">Waktu Masuk</th>
+                  <th className="w-[1%] whitespace-nowrap px-5 py-3 font-semibold">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
