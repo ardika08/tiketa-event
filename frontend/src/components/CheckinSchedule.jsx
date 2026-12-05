@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Button, Card, Input, Select } from './ui'
 import { partnerApi } from '../lib/api'
-import { defaultCheckinSessionId, persistedCheckinScheduleMatches } from '../lib/checkinSchedule'
+import { defaultCheckinSessionId, persistedCheckinScheduleMatches, scheduleRowsFromReload } from '../lib/checkinSchedule'
 
 const wib = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' })
 const timeLabel = (value) => value ? `${wib.format(new Date(value))} WIB` : '—'
