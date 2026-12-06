@@ -20,11 +20,21 @@ export default function Attendance() {
     if (!eventId && events.length) setEventId(events[0].id)
   }, [events, eventId])
 
-  const { data: snapshot, loading } = useApi(
-    async () => eventId ? { eventId, report: await partnerApi.attendance({ event_id: eventId }) } : null,
-    [eventId],
-  )
-  const data = snapshot?.eventId === eventId ? snapshot?.report : null
+  const [snapshot, setSnapshot] = useState(null)
+  useEffect(() => {
+    if (!eventId) return
+    let current = true
+    setSnapshot(null)
+    partnerApi.attendance({ event_id: eventId }).then(
+      (report) => { if (current) setSnapshot({ eventId, report }) },
+      (error) => { if (current) setSnapshot({ eventId, error }) },
+    )
+    // Respons event sebelumnya tidak boleh mengubah data atau status loading.
+    return () => { current = false }
+  }, [eventId])
+  const currentSnapshot = snapshot?.eventId === eventId ? snapshot : null
+  const data = currentSnapshot?.report
+  const loading = Boolean(eventId && !currentSnapshot)
   const sessions = data?.sessions || []
   const checkins = data?.checkins || []
 
@@ -120,6 +130,10 @@ export default function Attendance() {
           </div>
         }
       />
+
+      {currentSnapshot?.error && (
+        <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-800">Laporan gagal dimuat. Muat ulang halaman untuk mencoba lagi.</p>
+      )}
 
       {events.length > 1 && (
         <Card className="mb-4 p-4">
