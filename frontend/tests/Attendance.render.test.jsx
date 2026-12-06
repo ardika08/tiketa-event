@@ -11,9 +11,9 @@ afterEach(() => { cleanup(); vi.resetAllMocks() })
 test('Excel mengikuti sesi dan jenis tiket, termasuk tiket yang belum hadir', async () => {
   partnerApi.events.mockResolvedValue({ data: [{ id: 1, nama_event: 'Family Fest' }] })
   partnerApi.attendance.mockResolvedValue({
-    sessions: [{ id: 1, label: 'Day 1' }, { id: 2, label: 'Day 2' }],
+    sessions: [{ id: 1, label: 'Day 1', total_pass: 12, total_hadir: 2 }, { id: 2, label: 'Day 2', total_pass: 20, total_hadir: 8 }],
     kategori: [
-      { id: 10, nama_tiket: 'Visitor', session_ids: [2], per_sesi: { 1: { total_pass: 2, total_hadir: 1 }, 2: { total_pass: 3, total_hadir: 1 } } },
+      { id: 10, nama_tiket: 'Visitor', session_ids: [2], total_pass: 5, total_hadir: 2, per_sesi: { 1: { total_pass: 2, total_hadir: 1 }, 2: { total_pass: 3, total_hadir: 1 } } },
       { id: 20, nama_tiket: 'Workshop', session_ids: [2] },
       { id: 30, nama_tiket: 'Khusus Day 1', session_ids: [1] },
     ],
@@ -24,10 +24,18 @@ test('Excel mengikuti sesi dan jenis tiket, termasuk tiket yang belum hadir', as
     ],
   })
   render(<Attendance />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Day 2' }))
-  const select = screen.getByRole('combobox', { name: 'Jenis tiket untuk Excel' })
+  const day2 = await screen.findByRole('button', { name: 'Day 2' })
+  const select = screen.getByRole('combobox', { name: 'Filter jenis tiket' })
+  expect(screen.getByText('10 dari 32 tiket sudah masuk')).toBeTruthy()
+  fireEvent.change(select, { target: { value: '10' } })
+  expect(screen.getByText('2 dari 5 tiket sudah masuk')).toBeTruthy()
+  fireEvent.click(day2)
+  expect(screen.getByText('8 dari 20 tiket sudah masuk').parentElement.textContent).toContain('40%')
   expect(within(select).queryByRole('option', { name: 'Khusus Day 1' })).toBeNull()
   fireEvent.change(select, { target: { value: '10' } })
+  expect(screen.getByText('1 dari 3 tiket sudah masuk').parentElement.textContent).toContain('33%')
+  expect(screen.getByText('Sudah Hadir', { selector: 'p' }).parentElement.textContent).toBe('Sudah Hadir1')
+  expect(screen.getByText('Total Tiket', { selector: 'p' }).parentElement.textContent).toBe('Total Tiket3')
   const unduh = screen.getByRole('button', { name: 'Unduh Laporan (Excel)' })
   fireEvent.click(unduh)
   await waitFor(() => expect(downloadXlsx).toHaveBeenCalledTimes(1))
@@ -38,11 +46,19 @@ test('Excel mengikuti sesi dan jenis tiket, termasuk tiket yang belum hadir', as
   expect(rows.filter(row => row.length === 9).slice(1).map(row => row.slice(0, 3))).toEqual([['Peserta Tepat', 'QR2', 'Visitor']])
 
   fireEvent.change(select, { target: { value: '20' } })
+  expect(screen.getByText('0 dari 0 tiket sudah masuk').parentElement.textContent).toContain('0%')
+  const toolbar = screen.getByPlaceholderText('Cari nama atau kode tiket...').parentElement.parentElement
+  expect(within(toolbar).getByText('8 hadir')).toBeTruthy()
+  expect(screen.getByText('Peserta Tepat')).toBeTruthy()
   fireEvent.click(unduh)
   await waitFor(() => expect(downloadXlsx).toHaveBeenCalledTimes(2))
   expect(downloadXlsx.mock.calls[1][1]).toContainEqual(['TOTAL', 0, 0, 0, 0])
+  fireEvent.change(select, { target: { value: 'all' } })
+  expect(screen.getByText('8 dari 20 tiket sudah masuk')).toBeTruthy()
+  fireEvent.change(select, { target: { value: '10' } })
   fireEvent.click(screen.getByRole('button', { name: 'Day 1' }))
   expect(select.value).toBe('all')
+  expect(screen.getByText('2 dari 12 tiket sudah masuk')).toBeTruthy()
 })
 
 test('respons lambat dari event lama tidak menimpa laporan dan Excel event terpilih', async () => {
@@ -58,7 +74,7 @@ test('respons lambat dari event lama tidak menimpa laporan dan Excel event terpi
   await waitFor(() => expect(partnerApi.attendance).toHaveBeenCalledWith({ event_id: 1 }))
   fireEvent.change(screen.getByRole('option', { name: 'Event Baru' }).parentElement, { target: { value: '2' } })
   fireEvent.click(await screen.findByRole('button', { name: 'Sesi Baru' }))
-  const select = screen.getByRole('combobox', { name: 'Jenis tiket untuk Excel' })
+  const select = screen.getByRole('combobox', { name: 'Filter jenis tiket' })
   fireEvent.change(select, { target: { value: '2' } })
 
   await act(async () => resolveLama({ sessions: [{ id: 1, label: 'Sesi Lama' }] }))

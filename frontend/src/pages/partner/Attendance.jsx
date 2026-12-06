@@ -50,13 +50,7 @@ export default function Attendance() {
     [checkins, q, sessionFilter],
   )
 
-  const scope = sessionFilter === 'all' ? sessions : sessions.filter((s) => s.id === sessionFilter)
-  const hadir = scope.reduce((s, x) => s + (x.total_hadir || 0), 0)
-  const totalTiket = scope.reduce((s, x) => s + (x.total_pass || 0), 0)
-  const persen = totalTiket ? Math.round((hadir / totalTiket) * 100) : 0
-
-  // Rekap per kategori, di-scope mengikuti filter sesi yang sedang aktif supaya
-  // angkanya tidak pernah bertabrakan dengan kartu statistik di atas.
+  // Rekap per kategori menggunakan angka untuk sesi terpilih, bila ada.
   const kategori = useMemo(() => {
     const semua = data?.kategori || []
     return semua.map((k) => {
@@ -87,25 +81,30 @@ export default function Attendance() {
   const pilihanTiket = kategori.filter((k) => sessionFilter === 'all'
     || k.session_ids?.some((id) => String(id) === String(sessionFilter))
     || k.per_sesi?.[String(sessionFilter)])
-  const tiketEkspor = pilihanTiket.find((k) => String(k.id) === ticketFilter)
+  const tiketAktif = pilihanTiket.find((k) => String(k.id) === ticketFilter)
+  const cakupanRiwayat = sesiAktif ? [sesiAktif] : sessions
+  const hadirRiwayat = cakupanRiwayat.reduce((s, x) => s + (x.total_hadir || 0), 0)
+  const ringkasan = tiketAktif ? [tiketAktif] : cakupanRiwayat
+  const hadir = ringkasan.reduce((s, x) => s + (x.total_hadir || 0), 0)
+  const totalTiket = ringkasan.reduce((s, x) => s + (x.total_pass || 0), 0)
+  const persen = totalTiket ? Math.round((hadir / totalTiket) * 100) : 0
 
   const pilihSesi = (id) => {
     setSessionFilter(id)
     setTicketFilter('all')
   }
 
-  // Jenis tiket hanya menyaring Excel; sesi dan pencarian tetap seperti sebelumnya.
   const unduhLaporan = async () => {
     const namaEvent = events.find((e) => e.id === eventId)?.nama_event || 'event'
     const rows = rowsLaporanKehadiran({
       namaEvent,
       cakupanSesi: cakupanKategori,
-      cakupanTiket: tiketEkspor?.nama_tiket,
-      kategori: tiketEkspor ? [tiketEkspor] : kategori,
-      checkins: tiketEkspor ? filtered.filter((c) => String(c.ticket_type_id) === String(tiketEkspor.id)) : filtered,
+      cakupanTiket: tiketAktif?.nama_tiket,
+      kategori: tiketAktif ? [tiketAktif] : kategori,
+      checkins: tiketAktif ? filtered.filter((c) => String(c.ticket_type_id) === String(tiketAktif.id)) : filtered,
       formatWaktu: (v) => formatTanggal(v, { withTime: true }),
     })
-    const suffixTiket = tiketEkspor ? `-${slugify(tiketEkspor.nama_tiket) || `tiket-${tiketEkspor.id}`}` : ''
+    const suffixTiket = tiketAktif ? `-${slugify(tiketAktif.nama_tiket) || `tiket-${tiketAktif.id}`}` : ''
     await downloadXlsx(
       namaFileXlsx(`kehadiran-${slugify(namaEvent)}-${slugCakupanSesi(sesiAktif, slugify)}${suffixTiket}`),
       rows,
@@ -119,9 +118,9 @@ export default function Attendance() {
         description="Pantau kehadiran per sesi dan per kategori tiket."
         action={
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Select aria-label="Jenis tiket untuk Excel" className="max-w-full sm:w-56" value={tiketEkspor ? ticketFilter : 'all'}
+            <Select aria-label="Filter jenis tiket" className="max-w-full sm:w-56" value={tiketAktif ? ticketFilter : 'all'}
               onChange={(e) => setTicketFilter(e.target.value)} disabled={!pilihanTiket.length}>
-              <option value="all">Semua jenis tiket (Excel)</option>
+              <option value="all">Semua jenis tiket</option>
               {pilihanTiket.map((k) => <option key={k.id} value={k.id}>{k.nama_tiket}</option>)}
             </Select>
             <Button variant="secondary" onClick={unduhLaporan} disabled={!data || loading || (!kategori.length && !filtered.length)}>
@@ -287,7 +286,7 @@ export default function Attendance() {
             <Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari nama atau kode tiket..." className="pl-10" />
           </div>
-          <Badge color="green">{hadir} hadir</Badge>
+          <Badge color="green">{hadirRiwayat} hadir</Badge>
         </div>
         {loading ? (
           <div className="m-4 h-56 animate-pulse rounded-xl bg-slate-100" />
