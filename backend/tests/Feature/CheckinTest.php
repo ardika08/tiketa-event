@@ -119,11 +119,12 @@ class CheckinTest extends TestCase
             'event_id' => $event->id, 'session_id' => $day1->id, 'kode_qr' => $regulerPass->kode_qr,
         ])->assertJsonPath('status', 'valid');
 
-        $kategori = collect(
-            $this->getJson("/api/partner/attendance?event_id={$event->id}")
-                ->assertOk()
-                ->json('kategori')
-        )->keyBy('nama_tiket');
+        $laporan = $this->getJson("/api/partner/attendance?event_id={$event->id}")
+            ->assertOk()
+            ->assertJsonPath('checkins.0.ticket_type_id', $reguler->id)
+            ->assertJsonPath('checkins.0.nama_tiket', 'Reguler');
+        $kategori = collect($laporan->json('kategori'))->keyBy('nama_tiket');
+        $this->assertSame([$day1->id], $kategori['VIP']['session_ids']);
 
         // Reguler: 2 tiket terjual, 1 sudah check-in.
         $this->assertSame(2, $kategori['Reguler']['total_pass']);

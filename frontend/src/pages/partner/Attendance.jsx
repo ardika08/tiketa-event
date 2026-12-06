@@ -10,6 +10,7 @@ import { labelCakupanSesi, slugCakupanSesi, rowsLaporanKehadiran } from '../../l
 export default function Attendance() {
   const [q, setQ] = useState('')
   const [sessionFilter, setSessionFilter] = useState('all')
+  const [ticketFilter, setTicketFilter] = useState('all')
 
   const { data: eventsData } = useApi(() => partnerApi.events(), [])
   const events = eventsData?.data || []
@@ -19,10 +20,11 @@ export default function Attendance() {
     if (!eventId && events.length) setEventId(events[0].id)
   }, [events, eventId])
 
-  const { data, loading } = useApi(
-    () => (eventId ? partnerApi.attendance({ event_id: eventId }) : Promise.resolve(null)),
+  const { data: snapshot, loading } = useApi(
+    async () => eventId ? { eventId, report: await partnerApi.attendance({ event_id: eventId }) } : null,
     [eventId],
   )
+  const data = snapshot?.eventId === eventId ? snapshot?.report : null
   const sessions = data?.sessions || []
   const checkins = data?.checkins || []
 
@@ -70,20 +72,32 @@ export default function Attendance() {
   const totalKategoriPass = kategori.reduce((s, k) => s + (k.total_pass || 0), 0)
   const totalKategoriHadir = kategori.reduce((s, k) => s + (k.total_hadir || 0), 0)
 
-  // Ekspor .xlsx asli dari baris yang sedang tampil (ikut filter sesi & pencarian).
-  // CSV-TAB dipensiunkan untuk laporan ini: partner sering membukanya di Excel
-  // dengan locale campuran dan hasilnya pecah kolom. .xlsx bebas masalah locale.
+  // Sertakan kategori yang belum terjual dan kategori dengan pass historis
+  // ketika penempatan sesi di katalog sudah berubah.
+  const pilihanTiket = kategori.filter((k) => sessionFilter === 'all'
+    || k.session_ids?.some((id) => String(id) === String(sessionFilter))
+    || k.per_sesi?.[String(sessionFilter)])
+  const tiketEkspor = pilihanTiket.find((k) => String(k.id) === ticketFilter)
+
+  const pilihSesi = (id) => {
+    setSessionFilter(id)
+    setTicketFilter('all')
+  }
+
+  // Jenis tiket hanya menyaring Excel; sesi dan pencarian tetap seperti sebelumnya.
   const unduhLaporan = async () => {
     const namaEvent = events.find((e) => e.id === eventId)?.nama_event || 'event'
     const rows = rowsLaporanKehadiran({
       namaEvent,
       cakupanSesi: cakupanKategori,
-      kategori,
-      checkins: filtered,
+      cakupanTiket: tiketEkspor?.nama_tiket,
+      kategori: tiketEkspor ? [tiketEkspor] : kategori,
+      checkins: tiketEkspor ? filtered.filter((c) => String(c.ticket_type_id) === String(tiketEkspor.id)) : filtered,
       formatWaktu: (v) => formatTanggal(v, { withTime: true }),
     })
+    const suffixTiket = tiketEkspor ? `-${slugify(tiketEkspor.nama_tiket) || `tiket-${tiketEkspor.id}`}` : ''
     await downloadXlsx(
-      namaFileXlsx(`kehadiran-${slugify(namaEvent)}-${slugCakupanSesi(sesiAktif, slugify)}`),
+      namaFileXlsx(`kehadiran-${slugify(namaEvent)}-${slugCakupanSesi(sesiAktif, slugify)}${suffixTiket}`),
       rows,
     )
   }
@@ -94,15 +108,22 @@ export default function Attendance() {
         title="Riwayat Kehadiran"
         description="Pantau kehadiran per sesi dan per kategori tiket."
         action={
-          <Button variant="secondary" onClick={unduhLaporan} disabled={!filtered.length}>
-            <Download size={16} /> Unduh Laporan (Excel)
-          </Button>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Select aria-label="Jenis tiket untuk Excel" className="max-w-full sm:w-56" value={tiketEkspor ? ticketFilter : 'all'}
+              onChange={(e) => setTicketFilter(e.target.value)} disabled={!pilihanTiket.length}>
+              <option value="all">Semua jenis tiket (Excel)</option>
+              {pilihanTiket.map((k) => <option key={k.id} value={k.id}>{k.nama_tiket}</option>)}
+            </Select>
+            <Button variant="secondary" onClick={unduhLaporan} disabled={!data || loading || (!kategori.length && !filtered.length)}>
+              <Download size={16} /> Unduh Laporan (Excel)
+            </Button>
+          </div>
         }
       />
 
       {events.length > 1 && (
         <Card className="mb-4 p-4">
-          <Select value={eventId || ''} onChange={(e) => { setEventId(Number(e.target.value)); setSessionFilter('all') }} className="sm:w-72">
+          <Select value={eventId || ''} onChange={(e) => { setEventId(Number(e.target.value)); pilihSesi('all') }} className="sm:w-72">
             {events.map((e) => <option key={e.id} value={e.id}>{e.nama_event}</option>)}
           </Select>
         </Card>
@@ -110,7 +131,7 @@ export default function Attendance() {
 
       <div className="mb-6 flex flex-wrap gap-2">
         <button
-          onClick={() => setSessionFilter('all')}
+          onClick={() => pilihSesi('all')}
           className={cn(
             'rounded-xl border px-4 py-2 text-sm font-semibold transition',
             sessionFilter === 'all' ? 'border-brand-600 bg-brand-50 text-brand-700 ring-2 ring-brand-100' : 'border-slate-200 bg-white text-slate-600 hover:border-brand-300',
@@ -121,7 +142,7 @@ export default function Attendance() {
         {sessions.map((s) => (
           <button
             key={s.id}
-            onClick={() => setSessionFilter(s.id)}
+            onClick={() => pilihSesi(s.id)}
             className={cn(
               'rounded-xl border px-4 py-2 text-left transition',
               sessionFilter === s.id ? 'border-brand-600 bg-brand-50 ring-2 ring-brand-100' : 'border-slate-200 bg-white hover:border-brand-300',

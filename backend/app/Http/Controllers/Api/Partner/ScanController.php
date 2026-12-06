@@ -483,12 +483,14 @@ class ScanController extends PartnerController
         // daftarnya tidak pernah "menghilang" dari mata partner.
         $kategori = TicketType::query()
             ->where('event_id', $event->id)
+            ->with('sessions:id')
             ->orderBy('nama_tiket')
             ->get(['id', 'nama_tiket'])
             ->mapWithKeys(fn (TicketType $ticketType) => [
                 $ticketType->id => [
                     'id' => $ticketType->id,
                     'nama_tiket' => $ticketType->nama_tiket,
+                    'session_ids' => $ticketType->sessions->modelKeys(),
                     'total_pass' => 0,
                     'total_hadir' => 0,
                     'persentase' => 0,
@@ -541,9 +543,19 @@ class ScanController extends PartnerController
 
         $checkins = Checkin::where('event_id', $event->id)
             ->when($data['session_id'] ?? null, fn ($q, $v) => $q->where('event_session_id', $v))
-            ->with(['session:id,label,nama_session', 'gate:id,nama_gate', 'staff:id,nama,peran'])
+            ->with([
+                'session:id,label,nama_session', 'gate:id,nama_gate', 'staff:id,nama,peran',
+                'ticketPass:id,ticket_id', 'ticketPass.ticket:id,ticket_type_id', 'ticketPass.ticket.ticketType:id,nama_tiket',
+            ])
             ->latest('checked_in_at')
-            ->get();
+            ->get()
+            ->map(function (Checkin $checkin) {
+                $ticket = $checkin->ticketPass?->ticket;
+                $checkin->ticket_type_id = $ticket?->ticket_type_id;
+                $checkin->nama_tiket = $ticket?->ticketType?->nama_tiket;
+
+                return $checkin->unsetRelation('ticketPass');
+            });
 
         return response()->json([
             'sessions' => $sessions,

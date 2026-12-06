@@ -1,9 +1,8 @@
 // Baris ekspor "Riwayat Kehadiran" -> file .xlsx.
 //
 // Dipisah dari komponen supaya isi berkas bisa diuji tanpa merender React.
-// Aturannya: apa yang terlihat di layar = apa yang masuk berkas. Karena itu
-// fungsi ini menerima `checkins` yang SUDAH tersaring (sesi + pencarian) dan
-// `kategori` yang SUDAH di-scope ke sesi terpilih, bukan menyaring sendiri.
+// Fungsi ini menerima daftar check-in dan rekap yang SUDAH tersaring sesuai
+// cakupan ekspor, bukan menyaring sendiri.
 //
 // Filter sesi ikut ditulis di tiga tempat supaya berkas tidak pernah ambigu
 // saat dibuka di Excel berbulan-bulan kemudian:
@@ -44,18 +43,20 @@ export function slugCakupanSesi(sesi, slugify) {
  * @param {object} opsi
  * @param {string} opsi.namaEvent
  * @param {string} opsi.cakupanSesi label hasil `labelCakupanSesi`
+ * @param {string} [opsi.cakupanTiket] nama jenis tiket terpilih
  * @param {Array} opsi.kategori kategori yang sudah di-scope ke sesi terpilih
  * @param {Array} opsi.checkins baris check-in yang sudah difilter
  * @param {(value: string, opts?: object) => string} opsi.formatWaktu
  * @returns {Array<Array<string|number>>}
  */
-export function rowsLaporanKehadiran({ namaEvent, cakupanSesi, kategori = [], checkins = [], formatWaktu }) {
+export function rowsLaporanKehadiran({ namaEvent, cakupanSesi, cakupanTiket, kategori = [], checkins = [], formatWaktu }) {
   const totalPass = kategori.reduce((s, k) => s + angka(k.total_pass), 0)
   const totalHadir = kategori.reduce((s, k) => s + angka(k.total_hadir), 0)
 
   return [
     [`Riwayat Kehadiran — ${teks(namaEvent) || 'event'}`],
     [`Filter sesi: ${cakupanSesi}`],
+    ...(cakupanTiket ? [[`Filter jenis tiket: ${cakupanTiket}`]] : []),
     [`Jumlah baris: ${checkins.length}`],
     [],
     [`Ringkasan per Kategori — ${cakupanSesi}`],
