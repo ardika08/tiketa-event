@@ -48,10 +48,11 @@ class CheckinService
         string $kodeQr,
         ?Gate $gate = null,
         ?Staff $staff = null,
+        bool $enforceStaffSessions = false,
     ): array {
         $kode = strtoupper(trim($kodeQr));
 
-        return DB::transaction(function () use ($event, $session, $kode, $gate, $staff) {
+        return DB::transaction(function () use ($event, $session, $kode, $gate, $staff, $enforceStaffSessions) {
             $sekarang = now();
 
             // Sesi pencatatan. Dimulai dari sesi yang dikirim klien (cadangan),
@@ -112,6 +113,14 @@ class CheckinService
                 return ['status' => 'cancelled', 'message' => 'Tiket ini telah dibatalkan.', 'pass' => $pass];
             }
 
+            // Otorisasi petugas memakai sesi asli QR, bukan sesi pilihan browser.
+            if ($enforceStaffSessions && (! $sesiPass || ! $staff?->sessions()->whereKey($sesiPass->id)->exists())) {
+                $pesan = 'Tiket ini di luar sesi penugasan Anda. Arahkan pengunjung ke petugas sesi yang sesuai.';
+                $record(CheckinStatus::FAILED, $pesan, $pass);
+
+                return ['status' => 'wrong_session', 'message' => $pesan];
+            }
+
             $kategori = $pass->ticket?->ticketType;
             $jadwal = $sesiPass && $kategori
                 ? $sesiPass->ticketTypes()->find($kategori->id)?->pivot
@@ -163,7 +172,7 @@ class CheckinService
                 // Tanggal sesi belum diisi (jendelaSesi === null) → kembali ke
                 // pemeriksaan sesi manual supaya event lama tidak berubah
                 // perilakunya dan tidak ada gate yang tiba-tiba longgar.
-                if ($manual === null && $jendelaSesi === null && $session && $session->id !== $sesiPass->id) {
+                if (! $enforceStaffSessions && $manual === null && $jendelaSesi === null && $session && $session->id !== $sesiPass->id) {
                     $record(CheckinStatus::FAILED, 'QR bukan untuk sesi ini', $pass);
 
                     return [

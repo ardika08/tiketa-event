@@ -428,7 +428,7 @@ class ScanController extends PartnerController
             $staff = isset($data['staff_id']) ? Staff::find($data['staff_id']) : null;
         }
 
-        $result = $service->scan($event, $session, $data['kode_qr'], $gate, $staff);
+        $result = $service->scan($event, $session, $data['kode_qr'], $gate, $staff, enforceStaffSessions: $request->user()->isStaff() && config('nontix.enforce_staff_sessions'));
 
         $pass = $result['pass'] ?? null;
         unset($result['pass']);

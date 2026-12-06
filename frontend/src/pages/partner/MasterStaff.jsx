@@ -17,6 +17,7 @@ const EMPTY_FORM = {
   peran: 'Scanner',
   gate_id: '',
   status: 'aktif',
+  session_ids: [],
   buat_akun: true,
   password: '',
 }
@@ -24,6 +25,8 @@ const EMPTY_FORM = {
 export default function MasterStaff() {
   const { data, loading, reload } = useApi(() => partnerApi.staffs(), [])
   const { data: gatesData } = useApi(() => partnerApi.gates(), [])
+
+  const { data: sessionData, loading: loadingSessions, error: sessionError, reload: reloadSessions } = useApi(() => partnerApi.staffSessionOptions(), [])
 
   const staffs = data?.data || []
   const gates = gatesData?.data || []
@@ -63,10 +66,20 @@ export default function MasterStaff() {
       peran: s.peran || 'Scanner',
       gate_id: s.gate_id ? String(s.gate_id) : '',
       status: s.status || 'aktif',
+      session_ids: (s.sessions || []).map((sesi) => sesi.id),
     })
     setFormError('')
     setModalOpen(true)
   }
+
+  const eventGate = gates.find((gate) => String(gate.id) === form.gate_id)?.event_id
+  const eventOptions = (sessionData?.data || []).filter((event) => event.sessions.length
+    && (!eventGate || event.id === eventGate || event.sessions.some((sesi) => form.session_ids.includes(sesi.id))))
+
+  const toggleSession = (id, checked) => setForm((prev) => ({
+    ...prev,
+    session_ids: checked ? [...prev.session_ids, id] : prev.session_ids.filter((value) => value !== id),
+  }))
 
   const handleSubmit = async (e) => {
     e?.preventDefault()
@@ -95,6 +108,7 @@ export default function MasterStaff() {
       email: form.email.trim() || null,
       peran: form.peran || null,
       gate_id: form.gate_id ? Number(form.gate_id) : null,
+      ...(sessionData ? { session_ids: form.session_ids } : {}),
       ...(modalMode === 'create' ? { buat_akun: form.buat_akun, password: form.buat_akun ? form.password : null } : {}),
     }
 
@@ -267,6 +281,30 @@ export default function MasterStaff() {
               </Select>
             </Field>
           </div>
+
+          <fieldset className="min-w-0 rounded-xl border border-slate-200 p-3">
+            <legend className="px-1 text-sm font-semibold">Sesi Penugasan</legend>
+            <p className="mb-2 text-xs text-slate-600">Pilih satu atau beberapa sesi. Saat pembatasan sesi aktif, petugas hanya bisa check-in untuk sesi yang ditugaskan.</p>
+            {loadingSessions && <p className="text-sm text-slate-600">Memuat sesi…</p>}
+            {sessionError && <div className="text-sm text-red-700" role="alert">Sesi gagal dimuat. <button type="button" onClick={reloadSessions} className="underline">Coba lagi</button></div>}
+            {sessionData && !eventOptions.length && <p className="text-sm text-slate-600">Belum ada sesi untuk gate ini.</p>}
+            <div className="max-h-48 space-y-3 overflow-y-auto">
+              {eventOptions.map((event) => (
+                <div key={event.id}>
+                  <p className="break-words text-xs font-semibold text-slate-600">{event.nama_event}</p>
+                  {event.sessions.map((sesi) => {
+                    const checked = form.session_ids.includes(sesi.id)
+                    const bedaGate = Boolean(eventGate && event.id !== eventGate)
+                    if (bedaGate && !checked) return null
+                    return <label key={sesi.id} className="flex min-h-9 cursor-pointer items-center gap-2 text-sm">
+                      <input type="checkbox" checked={checked} onChange={(e) => toggleSession(sesi.id, e.target.checked)} className="shrink-0 accent-brand-600" />
+                      <span className="min-w-0 break-words">{sesi.label || sesi.nama_session}{sesi.label && sesi.nama_session && sesi.label !== sesi.nama_session ? ` — ${sesi.nama_session}` : ''}{bedaGate ? ' (hapus pilihan: beda event gate)' : ''}</span>
+                    </label>
+                  })}
+                </div>
+              ))}
+            </div>
+          </fieldset>
 
           {modalMode === 'edit' && (
             <Field label="Status">

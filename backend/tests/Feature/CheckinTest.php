@@ -587,7 +587,9 @@ class CheckinTest extends TestCase
         $staffLain = Staff::create([
             'organizer_id' => $organizer->id, 'nama' => 'Petugas Lain',
         ]);
-        $ticketType = $this->createTicketType($event, ['harga' => 0]);
+        $sesi = $event->sessions()->create(['label' => 'A', 'nama_session' => 'Sesi A', 'urutan' => 1]);
+        $lain = $event->sessions()->create(['label' => 'B', 'nama_session' => 'Sesi B', 'urutan' => 2]);
+        $ticketType = $this->createTicketType($event, ['harga' => 0], [$sesi->id]);
         $code = $this->postJson('/api/orders', [
             'event_id' => $event->id, 'nama' => 'Tamu', 'email' => 'tamu@mail.com', 'whatsapp' => '08123456789',
             'items' => [['ticket_type_id' => $ticketType->id, 'jumlah' => 1]],
@@ -595,16 +597,54 @@ class CheckinTest extends TestCase
         $this->getJson("/api/payments/{$code}/fake")->assertOk();
         $pass = Order::where('kode_order', $code)->firstOrFail()->tickets->first()->passes->first();
 
+        $this->assertFalse(config('nontix.enforce_staff_sessions', false));
+        Sanctum::actingAs($staffUser);
+        $this->postJson('/api/staff/scan', [
+            'event_id' => $event->id, 'kode_qr' => $pass->kode_qr,
+        ])->assertOk()->assertJsonPath('status', 'valid');
+        config(['nontix.enforce_staff_sessions' => true]);
+
+        // Gunakan QR terbit lain agar percobaan aturan aktif belum pernah check-in.
+        $pass->replicate()->forceFill(['kode_qr' => 'QR-TEST-STAFF-SESSION', 'status_kehadiran' => 'belum_hadir'])->save();
+        $pass = $pass->newQuery()->where('kode_qr', 'QR-TEST-STAFF-SESSION')->firstOrFail();
+        Sanctum::actingAs($partner);
+        $this->putJson('/api/partner/staffs/'.$staff->id, ['session_ids' => [$lain->id], 'peran' => 'Koordinator'])
+            ->assertOk()->assertJsonPath('data.sessions.0.id', $lain->id);
+        Sanctum::actingAs($staffUser);
+        $this->getJson('/api/staff/profile')->assertOk()
+            ->assertJsonPath('data.peran', 'Koordinator')->assertJsonPath('data.sessions.0.id', $lain->id);
+        $this->postJson('/api/staff/scan', [
+            'event_id' => $event->id, 'session_id' => $lain->id, 'kode_qr' => $pass->kode_qr,
+        ])->assertOk()->assertJsonPath('status', 'wrong_session');
+        $this->assertDatabaseMissing('checkins', ['kode_qr' => $pass->kode_qr, 'status' => 'berhasil']);
+        Sanctum::actingAs($partner);
+        $this->putJson('/api/partner/staffs/'.$staff->id, ['session_ids' => []])->assertOk();
+        Sanctum::actingAs($staffUser);
+        $this->getJson('/api/staff/profile')->assertOk()->assertJsonPath('data.sessions', []);
+        $this->postJson('/api/staff/scan', [
+            'event_id' => $event->id, 'session_id' => $sesi->id, 'kode_qr' => $pass->kode_qr,
+        ])->assertOk()->assertJsonPath('status', 'wrong_session');
+        $this->assertDatabaseMissing('checkins', ['kode_qr' => $pass->kode_qr, 'status' => 'berhasil']);
+        Sanctum::actingAs($partner);
+        $this->putJson('/api/partner/staffs/'.$staff->id, ['session_ids' => [$sesi->id, $lain->id]])->assertOk();
         Sanctum::actingAs($staffUser);
         $this->postJson('/api/staff/scan', [
             'event_id' => $event->id, 'kode_qr' => $pass->kode_qr,
             // Client tidak boleh memalsukan identitas staff atau gate.
-            'staff_id' => $staffLain->id,
+            'staff_id' => $staffLain->id, 'session_id' => $lain->id,
         ])->assertOk()->assertJsonPath('status', 'valid');
 
-        $checkin = Checkin::where('kode_qr', $pass->kode_qr)->firstOrFail();
+        $checkin = Checkin::where('kode_qr', $pass->kode_qr)->where('status', 'berhasil')->firstOrFail();
         $this->assertSame($staff->id, $checkin->staff_id);
         $this->assertSame($gate->id, $checkin->gate_id);
+
+        $pass->replicate()->forceFill([
+            'kode_qr' => 'QR-TEST-TANPA-SESI', 'event_session_id' => null, 'status_kehadiran' => 'belum_hadir',
+        ])->save();
+        $payload = ['event_id' => $event->id, 'session_id' => $sesi->id, 'kode_qr' => 'QR-TEST-TANPA-SESI'];
+        $this->postJson('/api/staff/scan', $payload)->assertOk()->assertJsonPath('status', 'wrong_session');
+        Sanctum::actingAs($partner);
+        $this->postJson('/api/partner/scan', $payload)->assertOk()->assertJsonPath('status', 'valid');
     }
 
     public function test_staff_nonaktif_ditolak_dari_portal_dan_scan_meski_token_lama(): void

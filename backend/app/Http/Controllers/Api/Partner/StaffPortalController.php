@@ -28,6 +28,21 @@ class StaffPortalController extends PartnerController
         return response()->json(['data' => $events]);
     }
 
+    public function profile(Request $request)
+    {
+        $staff = $this->staff($request)->load([
+            'gate:id,nama_gate', 'sessions:id,event_id,label,nama_session', 'sessions.event:id,nama_event',
+        ]);
+
+        return response()->json(['data' => [
+            'nama' => $staff->nama,
+            'email_login' => $request->user()->email,
+            'peran' => $staff->peran,
+            'gate' => $staff->gate,
+            'sessions' => $staff->sessions->each->unsetRelation('pivot'),
+        ]]);
+    }
+
     public function dashboard(Request $request)
     {
         $staff = $this->staff($request);

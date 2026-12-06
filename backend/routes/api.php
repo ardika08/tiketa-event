@@ -113,6 +113,7 @@ Route::middleware(['auth:sanctum', 'sesi.idle'])->group(function () {
         Route::delete('/gates/{gate}', [GateController::class, 'destroy']);
 
         Route::get('/staffs', [StaffController::class, 'index']);
+        Route::get('/staff-session-options', [StaffController::class, 'sessionOptions']);
         Route::post('/staffs', [StaffController::class, 'store']);
         Route::put('/staffs/{staff}', [StaffController::class, 'update']);
         Route::delete('/staffs/{staff}', [StaffController::class, 'destroy']);
@@ -175,6 +176,7 @@ Route::middleware(['auth:sanctum', 'sesi.idle'])->group(function () {
     Route::middleware('role:staff')->prefix('staff')->group(function () {
         Route::get('/events', [StaffPortalController::class, 'events']);
         Route::get('/dashboard', [StaffPortalController::class, 'dashboard']);
+        Route::get('/profile', [StaffPortalController::class, 'profile']);
         Route::get('/history', [StaffPortalController::class, 'attendance']);
     });
 

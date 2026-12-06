@@ -242,6 +242,7 @@ export const publicApi = {
 }
 
 export const staffApi = {
+  profile: () => api.get('/staff/profile'),
   events: () => api.get('/staff/events'),
   dashboard: (params) => api.get(`/staff/dashboard${query(params)}`),
   sessions: (eventId) => api.get(`/staff/scan/sessions/${eventId}`),
@@ -250,6 +251,7 @@ export const staffApi = {
 }
 
 export const partnerApi = {
+  staffSessionOptions: () => api.get('/partner/staff-session-options'),
   events: () => api.get('/partner/events'),
   event: (id) => api.get(`/partner/events/${id}`),
   createEvent: (payload) => api.post('/partner/events', payload),

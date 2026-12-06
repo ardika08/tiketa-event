@@ -41,6 +41,9 @@ return [
     */
     'buka_lebih_awal_menit' => (int) env('NONTIX_BUKA_LEBIH_AWAL_MENIT', 0),
 
+    // Aktifkan setelah pembagian sesi petugas siap di produksi.
+    'enforce_staff_sessions' => (bool) env('NONTIX_ENFORCE_STAFF_SESSIONS', false),
+
     /*
     |--------------------------------------------------------------------------
     | Pencairan Dana Partner

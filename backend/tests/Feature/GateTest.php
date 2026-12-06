@@ -74,6 +74,23 @@ class GateTest extends TestCase
         $this->assertSame($eventB->id, Gate::find($id)->event_id);
     }
 
+    public function test_gate_tidak_bisa_dipindah_selama_sesi_staff_berbeda_event(): void
+    {
+        [, $organizer] = $this->actingPartner();
+        $eventA = $this->createEvent($organizer);
+        $eventB = $this->createEvent($organizer);
+        $gate = Gate::create(['organizer_id' => $organizer->id, 'event_id' => $eventA->id, 'nama_gate' => 'Gate A']);
+        $staff = Staff::create(['organizer_id' => $organizer->id, 'gate_id' => $gate->id, 'nama' => 'Petugas']);
+        $sesi = $eventA->sessions()->create(['label' => 'A', 'nama_session' => 'Sesi A']);
+        $staff->sessions()->attach($sesi->id);
+        $url = '/api/partner/gates/'.$gate->id;
+        $this->putJson($url, ['event_id' => $eventB->id])->assertUnprocessable()->assertJsonValidationErrors('event_id');
+        $this->assertSame($eventA->id, $gate->fresh()->event_id);
+        $this->assertTrue($staff->sessions()->whereKey($sesi->id)->exists());
+        $staff->sessions()->detach($sesi->id);
+        $this->putJson($url, ['event_id' => $eventB->id])->assertOk();
+    }
+
     public function test_event_milik_organizer_lain_ditolak(): void
     {
         $this->actingPartner();

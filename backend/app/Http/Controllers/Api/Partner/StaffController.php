@@ -4,6 +4,9 @@ namespace App\Http\Controllers\Api\Partner;
 
 use App\Enums\Role;
 use App\Enums\UserStatus;
+use App\Models\Event;
+use App\Models\EventSession;
+use App\Models\Gate;
 use App\Models\Staff;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -16,7 +19,7 @@ class StaffController extends PartnerController
     public function index(Request $request)
     {
         $staffs = Staff::where('organizer_id', $this->organizerId($request))
-            ->with('gate:id,nama_gate')
+            ->with(['gate:id,nama_gate,event_id', 'sessions:id,event_id,label,nama_session'])
             ->orderByRaw("CASE WHEN status = 'aktif' THEN 0 ELSE 1 END")
             ->orderBy('nama')
             ->get();
@@ -32,6 +35,8 @@ class StaffController extends PartnerController
             'nama' => ['required', 'string', 'max:120'],
             'email' => ['nullable', 'required_if:buat_akun,true', 'email', 'max:150'],
             'peran' => ['nullable', 'string', 'max:60'],
+            'session_ids' => ['sometimes', 'array', 'max:200'],
+            'session_ids.*' => ['required', 'integer', 'distinct'],
             // Gate WAJIB milik organizer ini. Akun portal tanpa penugasan tidak bisa masuk.
             'gate_id' => ['nullable', 'required_if:buat_akun,true', Rule::exists('gates', 'id')->where('organizer_id', $organizerId)],
             'buat_akun' => ['nullable', 'boolean'],
@@ -58,13 +63,14 @@ class StaffController extends PartnerController
         }
 
         $staff = DB::transaction(function () use ($data, $email, $organizerId) {
+            $this->validateSessions($data['session_ids'] ?? [], $organizerId, $data['gate_id'] ?? null);
             $userId = null;
 
             if (($data['buat_akun'] ?? false) && $email) {
                 $userId = $this->userIdUntukStaffBaru($email, $data, $organizerId);
             }
 
-            return Staff::create([
+            $staff = Staff::create([
                 'organizer_id' => $organizerId,
                 'user_id' => $userId,
                 'gate_id' => $data['gate_id'] ?? null,
@@ -72,9 +78,12 @@ class StaffController extends PartnerController
                 'email' => $email,
                 'peran' => $data['peran'] ?? 'Scanner',
             ]);
+            $staff->sessions()->sync($data['session_ids'] ?? []);
+
+            return $staff;
         });
 
-        return response()->json(['data' => $staff->load('gate:id,nama_gate')], 201);
+        return response()->json(['data' => $staff->load(['gate:id,nama_gate,event_id', 'sessions:id,event_id,label,nama_session'])], 201);
     }
 
     public function update(Request $request, Staff $staff)
@@ -87,6 +96,8 @@ class StaffController extends PartnerController
             'nama' => ['sometimes', 'string', 'max:120'],
             'email' => ['nullable', 'email', 'max:150'],
             'peran' => ['nullable', 'string', 'max:60'],
+            'session_ids' => ['sometimes', 'array', 'max:200'],
+            'session_ids.*' => ['required', 'integer', 'distinct'],
             'gate_id' => ['nullable', Rule::exists('gates', 'id')->where('organizer_id', $organizerId)],
             'status' => ['nullable', 'in:aktif,nonaktif'],
         ], [
@@ -122,8 +133,17 @@ class StaffController extends PartnerController
             }
         }
 
-        DB::transaction(function () use ($staff, $data, $email) {
-            $staff->update($data);
+        DB::transaction(function () use ($staff, $data, $email, $organizerId) {
+            $staff = Staff::whereKey($staff->id)->lockForUpdate()->firstOrFail();
+            if (array_key_exists('session_ids', $data) || array_key_exists('gate_id', $data)) {
+                $gateId = array_key_exists('gate_id', $data) ? $data['gate_id'] : $staff->gate_id;
+                $sessionIds = $data['session_ids'] ?? $staff->sessions()->pluck('event_sessions.id')->all();
+                $this->validateSessions($sessionIds, $organizerId, $gateId);
+            }
+            $staff->update(collect($data)->except('session_ids')->all());
+            if (array_key_exists('session_ids', $data)) {
+                $staff->sessions()->sync($data['session_ids']);
+            }
 
             // Perubahan email & status harus ikut ke akun login-nya. Tanpa ini
             // email di daftar staff berubah tetapi orangnya tetap login dengan
@@ -149,7 +169,32 @@ class StaffController extends PartnerController
             }
         });
 
-        return response()->json(['data' => $staff->fresh('gate:id,nama_gate')]);
+        return response()->json(['data' => $staff->fresh(['gate:id,nama_gate,event_id', 'sessions:id,event_id,label,nama_session'])]);
+    }
+
+    public function sessionOptions(Request $request)
+    {
+        $events = Event::where('organizer_id', $this->organizerId($request))
+            ->select('id', 'nama_event')->orderByDesc('tanggal_mulai')
+            ->with(['sessions' => fn ($q) => $q->select('id', 'event_id', 'label', 'nama_session')->orderBy('urutan')])
+            ->get();
+
+        return response()->json(['data' => $events]);
+    }
+
+    private function validateSessions(array $ids, int $organizerId, ?int $gateId): void
+    {
+        if ($ids === []) {
+            return;
+        }
+        $gateEventId = $gateId ? Gate::where('organizer_id', $organizerId)->whereKey($gateId)->lockForUpdate()->firstOrFail()->event_id : null;
+        $count = EventSession::whereIn('id', $ids)
+            ->whereHas('event', fn ($q) => $q->where('organizer_id', $organizerId))
+            ->when($gateEventId, fn ($q) => $q->where('event_id', $gateEventId))
+            ->count();
+        if ($count !== count($ids)) {
+            throw ValidationException::withMessages(['session_ids' => 'Pilih sesi milik penyelenggara dan sesuai event gate petugas.']);
+        }
     }
 
     public function destroy(Request $request, Staff $staff)

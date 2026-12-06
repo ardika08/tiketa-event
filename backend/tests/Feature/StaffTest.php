@@ -68,6 +68,31 @@ class StaffTest extends TestCase
         $this->assertNull(Staff::find($id));
     }
 
+    public function test_penugasan_sesi_dibatasi_ke_event_gate_dan_penyelenggara(): void
+    {
+        [, $organizer] = $this->actingPartner();
+        [, $organizerLain] = $this->createPartner();
+        $event = $this->createEvent($organizer);
+        $eventLain = $this->createEvent($organizer);
+        $eventAsing = $this->createEvent($organizerLain);
+        $buatSesi = fn ($event) => $event->sessions()->create(['label' => 'A', 'nama_session' => 'Sesi A']);
+        $sesi = $buatSesi($event);
+        $bedaGate = $buatSesi($eventLain);
+        $asing = $buatSesi($eventAsing);
+        $gate = Gate::create(['organizer_id' => $organizer->id, 'event_id' => $event->id, 'nama_gate' => 'Gate A']);
+
+        $this->getJson('/api/partner/staff-session-options')->assertOk()->assertJsonCount(2, 'data');
+        $url = '/api/partner/staffs';
+        $payload = ['nama' => 'Siti', 'gate_id' => $gate->id];
+        foreach ([$bedaGate, $asing] as $invalid) {
+            $this->postJson($url, $payload + ['session_ids' => [$invalid->id]])->assertUnprocessable()->assertJsonValidationErrors('session_ids');
+        }
+        $staffId = $this->postJson($url, $payload + ['session_ids' => [$sesi->id]])->assertCreated()
+            ->assertJsonPath('data.sessions.0.id', $sesi->id)->json('data.id');
+        $this->putJson("$url/$staffId", ['session_ids' => [$asing->id]])->assertUnprocessable();
+        $this->assertSame([$sesi->id], Staff::findOrFail($staffId)->sessions()->pluck('event_sessions.id')->all());
+    }
+
     public function test_gate_milik_organizer_lain_ditolak(): void
     {
         $this->actingPartner();

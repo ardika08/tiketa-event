@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Api\Partner;
 use App\Models\Checkin;
 use App\Models\Gate;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class GateController extends PartnerController
 {
@@ -51,13 +53,25 @@ class GateController extends PartnerController
 
         // event_id ikut bisa diubah: gate yang terlanjur tertaut ke event yang
         // salah harus bisa dibetulkan tanpa menghapus dan membuat ulang.
-        $gate->update($request->validate([
+        $data = $request->validate([
             'nama_gate' => ['sometimes', 'string', 'max:120'],
             'event_id' => ['nullable', Rule::exists('events', 'id')->where('organizer_id', $organizerId)],
             'status' => ['nullable', 'in:aktif,nonaktif'],
         ], [
             'event_id.exists' => 'Event itu bukan milikmu.',
-        ]));
+        ]);
+
+        DB::transaction(function () use ($gate, $data) {
+            $lockedGate = Gate::whereKey($gate->id)->lockForUpdate()->firstOrFail();
+            $eventId = isset($data['event_id']) ? (int) $data['event_id'] : null;
+            if ($eventId !== null && $eventId !== $lockedGate->event_id
+                && $lockedGate->staffs()->whereHas('sessions', fn ($q) => $q->where('event_sessions.event_id', '!=', $eventId))->exists()) {
+                throw ValidationException::withMessages([
+                    'event_id' => 'Pindahkan atau hapus penugasan sesi staff yang berbeda event sebelum mengubah event gate.',
+                ]);
+            }
+            $lockedGate->update($data);
+        });
 
         return response()->json([
             'data' => $gate->fresh()->load('event:id,nama_event')->loadCount('staffs'),
