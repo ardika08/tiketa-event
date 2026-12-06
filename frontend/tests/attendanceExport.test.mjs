@@ -102,3 +102,18 @@ test('nilai null tidak menjadi teks "null" di berkas', () => {
   assert.deepEqual(rows[6], ['A', 0, 0, 0, 0])
   assert.deepEqual(rows[10], ['Budi', 'X', '', '', '', '', '', 'berhasil', ''])
 })
+
+test('detail Excel urut dari scan pertama tanpa mengubah urutan data panel', () => {
+  const checkins = Object.freeze([
+    { id: 4, kode_qr: 'TERAKHIR', checked_in_at: '2026-12-06T09:17:00+07:00' },
+    { id: 3, kode_qr: 'KETIGA', checked_in_at: '2026-12-06T09:10:30+07:00' },
+    { id: 2, kode_qr: 'KEDUA', checked_in_at: '2026-12-06T02:10:30Z' },
+    { id: 1, kode_qr: 'PERTAMA', checked_in_at: '2026-12-06T09:10:10+07:00' },
+    { id: 5, kode_qr: 'TANPA-WAKTU', checked_in_at: null },
+  ])
+  const rows = rowsLaporanKehadiran({
+    namaEvent: 'E', cakupanSesi: 'Day 2', cakupanTiket: 'Visitor', checkins, formatWaktu: () => 'WIB',
+  })
+  const detail = rows.slice(rows.findIndex((r) => r[0] === 'Nama Pemegang') + 1)
+  assert.deepEqual(detail.map((r) => r[1]), ['PERTAMA', 'KEDUA', 'KETIGA', 'TERAKHIR', 'TANPA-WAKTU'])
+})

@@ -14,6 +14,11 @@ const teks = (value) => (value === null || value === undefined ? '' : String(val
 
 const angka = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0)
 
+function timestampCheckin(value) {
+  const timestamp = Date.parse(value)
+  return Number.isFinite(timestamp) ? timestamp : Infinity
+}
+
 /**
  * Label cakupan sesi yang dipakai di layar dan di berkas.
  * @param {{id: number|string, label?: string, nama_session?: string}|null|undefined} sesi
@@ -52,6 +57,10 @@ export function slugCakupanSesi(sesi, slugify) {
 export function rowsLaporanKehadiran({ namaEvent, cakupanSesi, cakupanTiket, kategori = [], checkins = [], formatWaktu }) {
   const totalPass = kategori.reduce((s, k) => s + angka(k.total_pass), 0)
   const totalHadir = kategori.reduce((s, k) => s + angka(k.total_hadir), 0)
+  // Urutkan salinan khusus Excel berdasarkan timestamp asli, bukan teks tampilan.
+  const urutCheckin = [...checkins].sort((a, b) =>
+    (timestampCheckin(a.checked_in_at) - timestampCheckin(b.checked_in_at)) || (angka(a.id) - angka(b.id)),
+  )
 
   return [
     [`Riwayat Kehadiran — ${teks(namaEvent) || 'event'}`],
@@ -83,7 +92,7 @@ export function rowsLaporanKehadiran({ namaEvent, cakupanSesi, cakupanTiket, kat
     // Kolom "Kategori" ditambahkan karena rekap di atas dikelompokkan per
     // kategori; tanpa itu petugas harus menebak tiket mana milik baris mana.
     ['Nama Pemegang', 'Kode QR', 'Kategori', 'Sesi', 'Gate', 'Petugas', 'Waktu Check-in', 'Status', 'Catatan'],
-    ...checkins.map((c) => [
+    ...urutCheckin.map((c) => [
       teks(c.nama_pemegang),
       teks(c.kode_qr),
       teks(c.nama_tiket),
